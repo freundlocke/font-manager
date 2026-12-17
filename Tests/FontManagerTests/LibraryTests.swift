@@ -132,6 +132,7 @@ import Testing
         #expect(FontVersion("Version 1.1") == FontVersion("1.100"))
         #expect(FontVersion("Version 10.0") > FontVersion("Version 9.9"))
         #expect(FontVersion("Version 2.1").description == "2.100")
+        #expect(FontVersion("2 beta Version 3.5") == FontVersion("3.500") && FontVersion("ohne Zahl").major == 0 && FontVersion("7").major == 7)
     }
 
     @Test("R.1 Schriftdateien bleiben nach allen Vorgängen bitgleich")

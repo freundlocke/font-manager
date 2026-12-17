@@ -46,7 +46,10 @@ public struct Catalog: Sendable {
 
     public init() {}
 
-    static func fold(_ s: String) -> String { s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil) }
+    static func fold(_ s: String) -> String {
+        if s.utf8.allSatisfy({ $0 < 128 }) { return s.lowercased() }
+        return s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+    }
     static func nameKey(_ s: String) -> String { s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
 
     init(_ db: Database) throws {
@@ -67,6 +70,13 @@ public struct Catalog: Sendable {
                 version: FontVersion(r[15]), weight: r[16], italic: r[17], mono: r[18], glyphs: r[19],
                 axes: axes.split(separator: " ").map(String.init), haystack: Self.fold("\(family) \(style) \(ps) \(full)")))
         }
+        try loadTagsAndSets(db)
+    }
+
+    /// Nur Tags und Sets neu lesen. Geht schnell, weil die Schriften selbst unverändert bleiben.
+    mutating func loadTagsAndSets(_ db: Database) throws {
+        assignments = [:]
+        members = [:]
         tags = try Tag.fetchAll(db, sql: "SELECT id, name, grp FROM tag ORDER BY grp, name COLLATE NOCASE")
         tagIDs = Dictionary(uniqueKeysWithValues: tags.map { (Self.nameKey($0.name), $0.id) })
         sets = try FontSet.fetchAll(db, sql: "SELECT * FROM font_set ORDER BY position, name COLLATE NOCASE")
@@ -173,4 +183,9 @@ extension Rule {
 
 extension FontStore {
     public func catalog() throws -> Catalog { try db.read { try Catalog($0) } }
+    public func refreshTagsAndSets(_ c: inout Catalog) throws {
+        var new = c
+        try db.read { try new.loadTagsAndSets($0) }
+        c = new
+    }
 }

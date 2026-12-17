@@ -53,17 +53,29 @@ public struct FontVersion: Comparable, Hashable, Sendable, CustomStringConvertib
 
     public init(_ raw: String) {
         self.raw = raw
-        if let m = raw.firstMatch(of: /(\d+)\.(\d+)/) {
-            major = Int(m.1) ?? 0
-            // „1.1“ bedeutet in Schriftdateien 1.100, deshalb auf drei Stellen auffüllen
-            let digits = String(m.2.prefix(6))
-            minorDigits = digits.count
-            minor = Int(digits.padding(toLength: 6, withPad: "0", startingAt: 0)) ?? 0
-        } else if let m = raw.firstMatch(of: /(\d+)/) {
-            major = Int(m.1) ?? 0; minor = 0; minorDigits = 0
-        } else {
-            major = 0; minor = 0; minorDigits = 0
+        // Von Hand gelesen: ein regulärer Ausdruck kostet bei 30.000 Schnitten über eine Sekunde
+        let u = Array(raw.utf8), isDigit = { (c: UInt8) in c >= 48 && c <= 57 }
+        func number(_ from: Int, _ limit: Int) -> (value: Int, digits: Int, end: Int) {
+            var v = 0, i = from
+            while i < u.count, isDigit(u[i]) { if i - from < limit { v = v * 10 + Int(u[i] - 48) }; i += 1 }
+            return (v, min(i - from, limit), i)
         }
+        var first: Int?, i = 0
+        while i < u.count {
+            guard isDigit(u[i]) else { i += 1; continue }
+            let a = number(i, 9)
+            if first == nil { first = a.value }
+            if a.end + 1 < u.count, u[a.end] == 46, isDigit(u[a.end + 1]) {
+                // „1.1“ bedeutet in Schriftdateien 1.100, deshalb auf sechs Stellen auffüllen
+                var b = number(a.end + 1, 6)
+                let digits = b.digits
+                while b.digits < 6 { b.value *= 10; b.digits += 1 }
+                major = a.value; minor = b.value; minorDigits = digits
+                return
+            }
+            i = a.end
+        }
+        major = first ?? 0; minor = 0; minorDigits = 0
     }
 
     public static func == (a: Self, b: Self) -> Bool { a.major == b.major && a.minor == b.minor }

@@ -1,0 +1,194 @@
+import AppKit
+import FontActivation
+import FontLibrary
+import FontManagerCore
+import FontPreview
+import FontStore
+import Observation
+
+struct FamilyRow: Identifiable, Hashable {
+    var id: String { name }
+    var name: String, styles: Int, active: Int, tags: String
+}
+
+enum Section: Hashable {
+    case all, active, set(Int64), tag(Int64), duplicates, related, problems, folders, history
+}
+
+/// Frage an den Nutzer, bevor etwas geschieht.
+struct Question: Identifiable {
+    let id = UUID()
+    var title: String, text: String
+    var choices: [(label: String, destructive: Bool, run: @MainActor () -> Void)]
+}
+
+@MainActor @Observable
+final class AppModel {
+    let manager: FontManager?
+    var catalog = Catalog()
+    var roots: [Root] = []
+    var activeSets: Set<Int64> = []
+    var section: Section? = .all { didSet { refreshRows() } }
+    var search = "" { didSet { refreshRows() } }
+    var rows: [FamilyRow] = []
+    var selection: Set<String> = []
+    var message = ""
+    var searchError = ""
+    var busy = false
+    var question: Question?
+
+    init() {
+        do { manager = try FontManager() } catch {
+            manager = nil
+            message = "Datenbank lässt sich nicht öffnen: \(error.localizedDescription)"
+        }
+        Task { await launch() }
+    }
+
+    private func launch() async {
+        guard let manager else { return }
+        await manager.setChangeHandler { [weak self] in Task { @MainActor in await self?.refresh() } }
+        do {
+            try await manager.start()
+            try await manager.backupIfNeeded()
+            await refresh()
+            if roots.isEmpty { section = .folders; message = "Füge zuerst einen Ordner mit Schriften hinzu." } else { await sync() }
+            await manager.startWatching()
+        } catch { message = error.localizedDescription }
+    }
+
+    func refresh() async {
+        guard let manager else { return }
+        catalog = await manager.catalog
+        roots = (try? manager.store.roots()) ?? []
+        activeSets = (try? await manager.activeSets()) ?? []
+        refreshRows()
+    }
+
+    func sync() async {
+        guard let manager else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let r = try await manager.sync { p in Task { @MainActor [weak self] in if self?.busy == true { self?.message = "Lese \(p.done) von \(p.total)" } } }
+            message = "\(catalog.byFamily.count) Familien; neu \(r.added), geändert \(r.changed), verschoben \(r.moved), weg \(r.missing), unlesbar \(r.broken)"
+        } catch { message = error.localizedDescription }
+    }
+
+    private func refreshRows() {
+        var rule: Rule?
+        searchError = ""
+        if !search.trimmingCharacters(in: .whitespaces).isEmpty {
+            let sets = catalog.sets
+            do { rule = try RuleParser.parse(search) { s in Int64(s) ?? sets.first { $0.name.caseInsensitiveCompare(s) == .orderedSame }?.id } }
+            catch { searchError = error.localizedDescription }
+        }
+        var allowed: Set<String>?
+        switch section {
+        case .active: allowed = Set(catalog.faces.filter { $0.kind.isLibrary && catalog.activePaths.contains($0.path) }.map(\.family))
+        case .set(let id): allowed = Set(catalog.keys(inSet: id).flatMap { catalog.faces(for: $0) }.map(\.family))
+        case .tag(let id): allowed = Set(catalog.faces.filter { catalog.tags(of: $0).contains(id) }.map(\.family))
+        default: break
+        }
+        let found: [(name: String, faces: [CatalogFace])] = rule.map { catalog.families($0) }
+            ?? catalog.byFamily.keys.map { n in (n, catalog.faces(for: .family(n)).filter { !$0.format.isWebFont }) }.filter { !$0.1.isEmpty }
+        rows = found.filter { allowed?.contains($0.name) ?? true }.map { name, faces in
+            let t = faces.reduce(into: Set<Int64>()) { $0.formUnion(catalog.tags(of: $1)) }
+            return FamilyRow(name: name, styles: Set(faces.map(\.psName)).count, active: Set(faces.filter { catalog.activePaths.contains($0.path) }.map(\.psName)).count,
+                             tags: catalog.tags.filter { t.contains($0.id) }.map(\.name).joined(separator: ", "))
+        }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        let still = selection.intersection(rows.map(\.name))
+        if still != selection { selection = still }
+    }
+
+    var selectedKeys: [FontKey] { selection.sorted().map { .family($0) } }
+
+    // MARK: Vorgänge
+
+    private func run(_ work: @escaping (FontManager) async throws -> String?) {
+        guard let manager else { return }
+        Task {
+            busy = true
+            message = "Arbeite …"
+            defer { busy = false; if message == "Arbeite …" { message = "" } }
+            do { if let m = try await work(manager) { message = m } } catch { message = error.localizedDescription }
+            await refresh()
+        }
+    }
+
+    private func text(_ s: ActivationSummary) -> String {
+        var t = "\(s.activated) aktiviert, \(s.alreadyActive) schon aktiv, \(s.deactivated) deaktiviert"
+        if !s.skippedConflicts.isEmpty { t += ", \(s.skippedConflicts.count) Konflikte ausgelassen" }
+        if let e = s.errors.first { t += ", \(s.errors.count) Fehler (\((e.key as NSString).lastPathComponent): \(e.value))" }
+        return ([t] + s.notes).joined(separator: ". ")
+    }
+
+    /// Führt eine Aktivierung aus und fragt nach, wenn der Kern eine Entscheidung braucht.
+    private func attempt(_ conflicts: ConflictPolicy = .ask, _ confirmed: Bool = false,
+                         _ work: @escaping (FontManager, ConflictPolicy, Bool) async throws -> ActivationResult) {
+        run { m in
+            switch try await work(m, conflicts, confirmed) {
+            case .done(let s): return self.text(s)
+            case .needsConfirmation(let n):
+                self.question = Question(title: "\(n) Schnitte aktivieren?", text: "Sehr viele aktive Schriften machen Programme langsamer.",
+                                         choices: [("Aktivieren", false, { self.attempt(conflicts, true, work) })])
+            case .needsDecision(let c):
+                let list = c.prefix(8).map { "\($0.postScriptName): aktiv \($0.activeVersion), neu \($0.newVersion)" }.joined(separator: "\n")
+                self.question = Question(title: "Andere Version ist schon aktiv", text: list + (c.count > 8 ? "\nund \(c.count - 8) weitere" : ""),
+                                         choices: [("Ersetzen", false, { self.attempt(.replace, confirmed, work) }), ("Überspringen", false, { self.attempt(.skip, confirmed, work) })])
+            }
+            return nil
+        }
+    }
+
+    func activate(_ keys: [FontKey], _ scope: ActivationScope) {
+        attempt { m, c, ok in try await m.activate(keys, scope: scope, conflicts: c, confirmed: ok) }
+    }
+    func activate(file: String, _ scope: ActivationScope) { attempt { m, c, _ in try await m.activate(file: file, scope: scope, conflicts: c) } }
+    func deactivate(_ keys: [FontKey]) { run { self.text(try await $0.deactivate(keys)) } }
+    func activateSet(_ id: Int64, _ scope: ActivationScope) { attempt { m, c, ok in try await m.activateSet(id, scope: scope, conflicts: c, confirmed: ok) } }
+    func deactivateSet(_ id: Int64) { run { self.text(try await $0.deactivateSet(id)) } }
+    func prefer(_ path: String) { run { try await $0.prefer(file: path); return "Wird künftig bevorzugt" } }
+    func undo() { run { "Zurückgenommen: " + (try await $0.undo().joined(separator: ", ")) } }
+    func reset() {
+        question = Question(title: "Alles zurücksetzen?", text: "Meldet alle Schriften ab, die dieses Programm aktiviert hat, und schaltet alle wieder ein, die es ausgeschaltet hat. Dateien, Tags und Sets bleiben.",
+                            choices: [("Zurücksetzen", true, { self.run { self.text(try await $0.reset()) } })])
+    }
+    func edit(_ work: @escaping @Sendable (FontStore) throws -> Void) { run { try await $0.edit(work); return "Gespeichert" } }
+    func createSet(_ name: String, parent: Int64?, rule: String) {
+        run { m in
+            let r = rule.trimmingCharacters(in: .whitespaces).isEmpty ? nil : try await m.parse(rule)
+            _ = try await m.edit { try $0.createSet(name, parent: parent, rule: r) }
+            return "Set angelegt"
+        }
+    }
+
+    func addFolder(_ kind: RootKind) {
+        let p = NSOpenPanel()
+        p.canChooseDirectories = true; p.canChooseFiles = false; p.prompt = "Hinzufügen"
+        guard p.runModal() == .OK, let u = p.url else { return }
+        run { try await $0.addFolder(u.path, kind: kind); await self.refresh(); await self.sync(); return nil }
+    }
+    func addSystemFolders() { run { try await $0.addSystemFolders(); await self.sync(); return nil } }
+    func pause(_ r: Root) { run { try await $0.setPaused(r.id!, !r.paused); return nil } }
+    func removeFolder(_ r: Root) {
+        question = Question(title: "Ordner aus der Bibliothek nehmen?", text: "\(r.path)\n\nDie Dateien bleiben unverändert liegen. Aktivierte Schriften daraus werden abgemeldet.",
+                            choices: [("Aus Bibliothek nehmen", true, { self.run { try await $0.removeFolder(r.id!); return "Ordner entfernt, Dateien unverändert" } })])
+    }
+
+    func askRemoval(_ paths: [String]) {
+        run { m in
+            let plan = try await m.planRemoval(paths)
+            var t = plan.paths.prefix(12).joined(separator: "\n")
+            if plan.paths.count > 12 { t += "\nund \(plan.paths.count - 12) weitere" }
+            if plan.touchesSyncedFolder { t += "\n\nAchtung: Der Ordner wird synchronisiert. Die Dateien verschwinden auch auf anderen Geräten." }
+            self.question = Question(title: "\(plan.paths.count) Dateien in den Papierkorb legen?", text: t, choices: [("In den Papierkorb", true, {
+                self.run { m in
+                    let r = try await m.remove(plan.confirm())
+                    return "\(r.trashed.count) im Papierkorb, \(r.errors.count) Fehler" + (r.errors.first.map { ": \($0.value)" } ?? "")
+                }
+            })])
+            return nil
+        }
+    }
+}

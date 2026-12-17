@@ -168,7 +168,7 @@ extension FontManager {
         summary.deactivated += r.deactivated
         summary.alreadyActive += go.count - r.activatedPaths.intersection(go.map(\.path)).count - r.errors.keys.filter { p in go.contains { $0.path == p } }.count
         summary.errors.merge(r.errors) { a, _ in a }
-        try reload()
+        try reloadState()
         return .done(summary)
     }
 
@@ -209,7 +209,7 @@ extension FontManager {
         let r = try reconcile()
         summary.deactivated += r.deactivated
         summary.errors.merge(r.errors) { a, _ in a }
-        try reload()
+        try reloadState()
         let still = library.filter { catalog.activePaths.contains($0) }
         if !still.isEmpty { summary.notes.append("\(still.count) Dateien sind weiter aktiv, weil ein anderes Programm sie aktiviert hat") }
         return summary
@@ -231,7 +231,7 @@ extension FontManager {
             try db.execute(sql: "DELETE FROM activation_reason WHERE kind='set' AND ref=?", arguments: [String(id)])
         }
         let r = try reconcile()
-        try reload()
+        try reloadState()
         return ActivationSummary(deactivated: r.deactivated, errors: r.errors)
     }
 
@@ -262,7 +262,7 @@ extension FontManager {
                 for f in add { try db.execute(sql: "INSERT OR IGNORE INTO activation_reason(fileId, scope, kind, ref) VALUES(?,?,'set',?)", arguments: [f, scope, String(id)]) }
             }
         }
-        if changed { try reconcile(); try reload() }
+        if changed { try reconcile(); try reloadState() }
     }
 
     // MARK: Soll und Ist
@@ -315,7 +315,7 @@ extension FontManager {
         }
         try reconcile()
         for p in try disabledInstalled() where system.activePaths().contains(p) { try? system.setEnabled(p, false) }
-        try reload()
+        try reloadState()
     }
 
     /// Datei wurde verschoben, ersetzt oder gelöscht, während die Schrift aktiv war.
@@ -356,7 +356,7 @@ extension FontManager {
         let r = try reconcile()
         s.deactivated = r.deactivated
         s.errors.merge(r.errors) { a, _ in a }
-        try reload()
+        try reloadState()
         return s
     }
 

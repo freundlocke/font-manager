@@ -39,6 +39,13 @@ public actor FontManager {
         onChange?()
     }
 
+    /// Nur Tags, Sets und Aktiv-Zustand, wenn sich an den Dateien nichts geändert hat.
+    func reloadState() throws {
+        try store.refreshTagsAndSets(&catalog)
+        catalog.activePaths = system.activePaths()
+        onChange?()
+    }
+
     // MARK: F1 Ordner
 
     public func addFolder(_ path: String, kind: RootKind = .own) throws {
@@ -77,11 +84,11 @@ public actor FontManager {
     /// Gleicht alle (oder einen) Ordner mit der Festplatte ab.
     @discardableResult
     public func sync(root only: Int64? = nil, progress: (@Sendable (Progress) -> Void)? = nil) async throws -> SyncReport {
-        var sum = SyncReport()
+        var sum = SyncReport(), availabilityChanged = false
         for var r in try store.roots() where !r.paused && (only == nil || r.id == only) {
             guard let id = r.id else { continue }
             let exists = (try? FileManager.default.contentsOfDirectory(atPath: r.path)) != nil
-            if r.available != exists { r.available = exists; try store.updateRoot(r) }
+            if r.available != exists { availabilityChanged = true; r.available = exists; try store.updateRoot(r) }
             // Ordner vorübergehend weg: nichts als gelöscht markieren
             guard exists else { continue }
             let (path, hidden) = (r.path, r.kind == .adobe)
@@ -96,7 +103,7 @@ public actor FontManager {
             sum.touched += rep.touched
         }
         if !sum.touched.isEmpty { try refreshRegistrations(sum.touched) }
-        try reload()
+        if sum.hasChanges || availabilityChanged { try reload() } else { try reloadState() }
         if sum.hasChanges { try refreshActiveSets() }
         return sum
     }
@@ -133,7 +140,7 @@ public actor FontManager {
     @discardableResult
     public func edit<T: Sendable>(_ work: @Sendable (FontStore) throws -> T) throws -> T {
         let r = try work(store)
-        try reload()
+        try reloadState()
         try refreshActiveSets()
         return r
     }
@@ -147,7 +154,7 @@ public actor FontManager {
         for p in before.subtracting(after) { try? system.setEnabled(p, true) }
         for p in after.subtracting(before) { try? system.setEnabled(p, false) }
         try reconcile()
-        try reload()
+        try reloadState()
         try refreshActiveSets()
         return undone.map(\.title)
     }
