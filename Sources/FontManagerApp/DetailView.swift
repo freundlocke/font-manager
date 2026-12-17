@@ -34,12 +34,12 @@ struct FaceRow: View {
     let face: CatalogFace
     @State private var state = FontState.off
     private var label: String {
-        switch state { case .off: "aus"; case .session: "temporär"; case .persistent: "dauerhaft"; case .system: "installiert"; case .disabled: "ausgeschaltet" }
+        switch state { case .off: "aus"; case .session: "temporär"; case .persistent: "dauerhaft"; case .system: "an"; case .disabled: "ausgeschaltet" }
     }
     var body: some View {
         HStack {
             Text(face.style)
-            Text("\(face.version.description) · \(face.format.rawValue)").foregroundStyle(.secondary)
+            Text("\(face.version.description) · \(face.format.rawValue) · \(face.kind.label)").foregroundStyle(.secondary)
             Spacer()
             Text(label).foregroundStyle(.secondary)
         }

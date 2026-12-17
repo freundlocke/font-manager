@@ -2,7 +2,7 @@ import FontLibrary
 import Foundation
 import GRDB
 
-public enum RootKind: String, Codable, Sendable {
+public enum RootKind: String, Codable, Sendable, CaseIterable {
     /// eigene Ordner, Google-Bestand, ~/Library/Fonts und /Library/Fonts, Creative Cloud
     case own, google, installed, adobe
     /// Nur diese Dateien aktiviert die App selbst; alles andere ist schon im System und wird nur aus- und eingeschaltet.
@@ -37,7 +37,7 @@ public final class FontStore: Sendable {
 
     /// Tabellen, deren Änderungen sich rückgängig machen lassen.
     static let undoable = ["tag", "tag_assignment", "font_set", "set_member", "activation_reason", "active_set",
-                           "disabled_installed", "font_setting", "preferred_file"]
+                           "disabled_installed", "font_setting", "preferred_file", "set_excluded"]
 
     public init(path: String? = nil) throws {
         var config = Configuration()
@@ -78,7 +78,15 @@ public final class FontStore: Sendable {
             CREATE TABLE action(id INTEGER PRIMARY KEY, date REAL NOT NULL, actor TEXT NOT NULL, title TEXT NOT NULL, undone INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE undo_log(seq INTEGER PRIMARY KEY, actionId INTEGER NOT NULL REFERENCES action(id) ON DELETE CASCADE, sql TEXT NOT NULL);
             """)
-            for t in Self.undoable { try Self.createUndoTriggers(db, t) }
+            for t in Self.undoable where t != "set_excluded" { try Self.createUndoTriggers(db, t) }
+        }
+        m.registerMigration("v2") { db in
+            // Aus einem aktiven Set einzeln ausgeschaltete Dateien. Ohne diese Liste schaltete die nächste Änderung sie wieder ein.
+            try db.execute(sql: """
+            CREATE TABLE set_excluded(setId INTEGER NOT NULL REFERENCES font_set(id) ON DELETE CASCADE,
+              fileId INTEGER NOT NULL REFERENCES file(id) ON DELETE CASCADE, UNIQUE(setId, fileId));
+            """)
+            try Self.createUndoTriggers(db, "set_excluded")
         }
         try m.migrate(db)
     }

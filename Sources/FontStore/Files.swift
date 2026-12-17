@@ -68,6 +68,9 @@ extension FontStore {
                     if k.sha256 != x.sha256 || k.status != x.status { report.changed += 1; report.touched.append(id) } else { report.unchanged += 1 }
                 } else if let hash = x.sha256, let i = gone.firstIndex(where: { $0.sha256 == hash }) {
                     id = gone.remove(at: i).id
+                    if let old = known.first(where: { $0.id == id })?.path {
+                        try db.execute(sql: "UPDATE OR IGNORE disabled_installed SET path=? WHERE path=?", arguments: [f.path, old])
+                    }
                     try db.execute(sql: "UPDATE file SET path=? WHERE id=?", arguments: [f.path, id])
                     try Self.write(db, id: id, x)
                     report.moved += 1; report.touched.append(id)

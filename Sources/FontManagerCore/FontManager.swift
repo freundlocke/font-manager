@@ -6,6 +6,17 @@ import GRDB
 
 public struct Progress: Sendable { public var text: String; public var done: Int; public var total: Int }
 
+public struct AdobeStatus: Sendable, Equatable {
+    /// Dateien in der Bibliothek, davon von macOS gelistet
+    public var files: Int, listed: Int
+    /// In der Bibliothek, aber im System unsichtbar: ausgeschaltet oder von Adobe nicht freigegeben
+    public var notListed: [String]
+    /// Im System, aber noch nicht eingelesen
+    public var unknown: [String]
+    /// Ordner der Creative Cloud vorhanden
+    public var available: Bool
+}
+
 /// Zentrale Schnittstelle. App, Kommandozeile und später der MCP-Server benutzen ausschließlich diese Klasse.
 public actor FontManager {
     public nonisolated let store: FontStore
@@ -64,6 +75,25 @@ public actor FontManager {
         for (p, k) in candidates where FileManager.default.fileExists(atPath: p) { try addFolder(p, kind: k) }
     }
 
+    /// Vergleicht die Creative-Cloud-Schriften der Bibliothek mit der Systemliste (Abnahme 11.1). Nur lesend.
+    public func adobeStatus() throws -> AdobeStatus {
+        let roots = try store.roots().filter { $0.kind == .adobe }
+        let files = try roots.flatMap { try store.files(root: $0.id) }.filter { $0.status != .missing }
+        let known = Set(files.map(\.path)), active = system.activePaths()
+        let listed = active.filter { p in roots.contains { p.hasPrefix($0.path + "/") } }
+        return AdobeStatus(files: known.count, listed: listed.count, notListed: known.subtracting(listed).sorted(),
+                           unknown: listed.subtracting(known).sorted(), available: roots.contains { $0.available })
+    }
+
+    /// Seite bei Adobe Fonts, auf der sich Schriften aktivieren lassen. Eine öffentliche Schnittstelle dafür gibt es nicht.
+    public static func adobeFontsPage(searching text: String = "") -> URL {
+        var c = URLComponents(string: "https://fonts.adobe.com")!
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        c.path = t.isEmpty ? "/fonts" : "/search"
+        if !t.isEmpty { c.queryItems = [URLQueryItem(name: "query", value: t)] }
+        return c.url!
+    }
+
     /// Nimmt einen Ordner aus der Bibliothek. Dateien, Tags und Sets bleiben erhalten; eigene Aktivierungen werden beendet.
     public func removeFolder(_ id: Int64) throws {
         let files = try store.files(root: id)
@@ -104,7 +134,11 @@ public actor FontManager {
         }
         if !sum.touched.isEmpty { try refreshRegistrations(sum.touched) }
         if sum.hasChanges || availabilityChanged { try reload() } else { try reloadState() }
-        if sum.hasChanges { try refreshActiveSets() }
+        if sum.hasChanges {
+            try refreshActiveSets()
+            // Eine ausgeschaltete Adobe-Schrift, die nach einer Pause zurückkommt, bleibt aus
+            if try reconcile().deactivated > 0 { try reloadState() }
+        }
         return sum
     }
 
@@ -152,7 +186,6 @@ public actor FontManager {
         let undone = try store.undo(count: count, actor: actor)
         let after = try disabledInstalled()
         for p in before.subtracting(after) { try? system.setEnabled(p, true) }
-        for p in after.subtracting(before) { try? system.setEnabled(p, false) }
         try reconcile()
         try reloadState()
         try refreshActiveSets()

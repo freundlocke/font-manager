@@ -59,6 +59,7 @@ struct Sidebar: View {
             SwiftUI.Section("Bibliothek") {
                 Text("Alle").tag(Section.all)
                 Text("Aktiv").tag(Section.active)
+                Text("Adobe Fonts").tag(Section.adobe)
                 Text("Ordner").tag(Section.folders)
             }
             SwiftUI.Section("Sets") {
@@ -162,6 +163,7 @@ struct FamilyList: View {
                 TableColumn("Familie", value: \.name)
                 TableColumn("Schnitte") { Text("\($0.styles)") }.width(60)
                 TableColumn("Aktiv") { Text($0.active == 0 ? "" : "\($0.active)") }.width(50)
+                TableColumn("Quelle", value: \.source).width(min: 60, ideal: 90)
                 TableColumn("Tags", value: \.tags)
             }
             HStack {
@@ -185,6 +187,13 @@ struct FamilyList: View {
                 Button("Taggen") { let t = tag; model.edit { try $0.tag(keys, with: [t]) } }
                 Button("Tag entfernen") { let t = tag; model.edit { try $0.untag(keys, t) } }
             }.padding([.horizontal, .bottom], 6).disabled(keys.isEmpty)
+            if model.section == .adobe {
+                HStack {
+                    Text("Neue Schriften aktivierst du bei Adobe, sie erscheinen danach von selbst hier.").foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Adobe Fonts öffnen") { model.openAdobeFonts(model.selection.count == 1 ? model.selection.first! : "") }
+                }.padding([.horizontal, .bottom], 6)
+            }
         }
     }
 }

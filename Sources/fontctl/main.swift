@@ -11,7 +11,7 @@ let usage = """
 fontctl – alle Funktionen des Fontmanagers auf der Kommandozeile
 
 Bibliothek   ordner | ordner-dazu <pfad> [own|google] | ordner-weg <nr> | pause <nr> an|aus | systemordner
-             sync | beobachten | probleme | status
+             sync | beobachten | probleme | status | adobe (Abgleich mit der Systemliste) | adobe-seite [suchtext] (öffnet Adobe Fonts)
 Suche        suche <filter>          z. B.  suche 'tag:"Kunde A" UND tag:elegant, NICHT tag:trial'
              Felder: tag familie format achse ordner set quelle gewicht:300-500 ist:variabel|aktiv|kursiv|mono
 Aktivieren   an <filter> [--dauerhaft] [--ersetzen|--auslassen] [--ja]      aus <filter>
@@ -109,6 +109,12 @@ do {
         print("\(catalog.byFamily.count) Familien, \(catalog.faces.count) Schnitte, \(Set(catalog.faces.map(\.fileId)).count) Dateien, \(catalog.tags.count) Tags, \(catalog.sets.count) Sets")
         let lib = catalog.faces.filter { $0.kind.isLibrary && catalog.activePaths.contains($0.path) }
         print("Aktiv aus der Bibliothek: \(Set(lib.map(\.fileId)).count) Dateien; von der App ausgeschaltet: \(try await m.disabledInstalled().count)")
+    case "adobe":
+        let a = try await m.adobeStatus(), off = try await m.disabledInstalled()
+        print("\(a.files) Dateien in der Bibliothek, \(a.listed) in der Systemliste, \(a.notListed.count) unsichtbar, \(a.unknown.count) noch nicht eingelesen\(a.available ? "" : "; Ordner der Creative Cloud fehlt")")
+        for p in a.notListed { print(off.contains(p) ? "von der App ausgeschaltet" : "anderswo ausgeschaltet", catalog.faces.first { $0.path == p }?.fullName ?? "?", p, separator: "\t") }
+        for p in a.unknown { print("nicht eingelesen", p, separator: "\t") }
+    case "adobe-seite": NSWorkspace.shared.open(FontManager.adobeFontsPage(searching: args.joined(separator: " ")))
     case "suche":
         let t = ContinuousClock.now
         let found = catalog.families(try await m.parse(args.joined(separator: " ")))

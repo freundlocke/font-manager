@@ -8,11 +8,11 @@ import Observation
 
 struct FamilyRow: Identifiable, Hashable {
     var id: String { name }
-    var name: String, styles: Int, active: Int, tags: String
+    var name: String, styles: Int, active: Int, source: String, tags: String
 }
 
 enum Section: Hashable {
-    case all, active, set(Int64), tag(Int64), duplicates, related, problems, folders, history
+    case all, active, adobe, set(Int64), tag(Int64), duplicates, related, problems, folders, history
 }
 
 /// Frage an den Nutzer, bevor etwas geschieht.
@@ -140,6 +140,7 @@ final class AppModel {
         var allowed: Set<String>?
         switch section {
         case .active: allowed = Set(catalog.faces.filter { $0.kind.isLibrary && catalog.activePaths.contains($0.path) }.map(\.family))
+        case .adobe: allowed = Set(catalog.faces.filter { $0.kind == .adobe }.map(\.family))
         case .set(let id): allowed = Set(catalog.keys(inSet: id).flatMap { catalog.faces(for: $0) }.map(\.family))
         case .tag(let id): allowed = Set(catalog.faces.filter { catalog.tags(of: $0).contains(id) }.map(\.family))
         default: break
@@ -149,6 +150,7 @@ final class AppModel {
         rows = found.filter { allowed?.contains($0.name) ?? true }.map { name, faces in
             let t = faces.reduce(into: Set<Int64>()) { $0.formUnion(catalog.tags(of: $1)) }
             return FamilyRow(name: name, styles: Set(faces.map(\.psName)).count, active: Set(faces.filter { catalog.activePaths.contains($0.path) }.map(\.psName)).count,
+                             source: RootKind.allCases.filter { k in faces.contains { $0.kind == k } }.map(\.label).joined(separator: ", "),
                              tags: catalog.tags.filter { t.contains($0.id) }.map(\.name).joined(separator: ", "))
         }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         let still = selection.intersection(rows.map(\.name))
@@ -223,6 +225,7 @@ final class AppModel {
         guard p.runModal() == .OK, let u = p.url else { return }
         run { try await $0.addFolder(u.path, kind: kind); await self.refresh(); await self.sync(); return nil }
     }
+    func openAdobeFonts(_ text: String = "") { NSWorkspace.shared.open(FontManager.adobeFontsPage(searching: text)) }
     func addSystemFolders() { run { try await $0.addSystemFolders(); await self.sync(); return nil } }
     func pause(_ r: Root) { run { try await $0.setPaused(r.id!, !r.paused); return nil } }
     func removeFolder(_ r: Root) {
@@ -244,5 +247,11 @@ final class AppModel {
             })])
             return nil
         }
+    }
+}
+
+extension RootKind {
+    var label: String {
+        switch self { case .own: "Eigene"; case .google: "Google"; case .installed: "Installiert"; case .adobe: "Adobe" }
     }
 }

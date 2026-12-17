@@ -83,37 +83,44 @@ extension FontManager {
         }
     }
 
+    /// Installierte und Adobe-Schriften der Auswahl. Ein Schnitt, den schon eine Datei der Bibliothek liefert, fehlt hier, sonst wäre er doppelt aktiv.
+    private func systemFiles(_ keys: [FontKey], besides files: [CatalogFace]) -> [CatalogFace] {
+        let ids = Set(files.map(\.fileId))
+        let covered = ids.isEmpty ? [] : Set(catalog.faces.filter { ids.contains($0.fileId) }.map(\.psName))
+        var seen = Set<Int64>()
+        return keys.flatMap { catalog.faces(for: $0) }.filter { f in
+            !f.kind.isLibrary && f.usable && !f.format.isWebFont && !covered.contains(f.psName) && seen.insert(f.fileId).inserted
+        }
+    }
+
     // MARK: Aktivieren
 
     public func activate(_ keys: [FontKey], scope: ActivationScope, reason: Reason = .manual, conflicts: ConflictPolicy = .ask,
                          confirmed: Bool = false, actor: String = "Nutzer") throws -> ActivationResult {
-        let files = try chooseFiles(keys)
-        var summary = ActivationSummary()
-        // Ausgeschaltete installierte Schriften der Auswahl wieder einschalten
-        let off = try disabledInstalled()
-        let toEnable = Set(keys.flatMap { catalog.faces(for: $0) }.filter { !$0.kind.isLibrary && off.contains($0.path) }.map(\.path))
-        if files.isEmpty && toEnable.isEmpty {
-            if keys.flatMap({ catalog.faces(for: $0) }).contains(where: { !$0.kind.isLibrary && catalog.activePaths.contains($0.path) }) {
-                summary.alreadyActive = keys.count
-                return .done(summary)
-            }
+        let files = try chooseFiles(keys), installed = systemFiles(keys, besides: files)
+        if files.isEmpty && installed.isEmpty {
             throw StoreError.notFound("aktivierbare Schrift zu \(keys.map(\.key).prefix(3).joined(separator: ", "))")
         }
-        return try activate(files: files, enabling: toEnable, scope: scope, reason: reason, conflicts: conflicts, confirmed: confirmed, actor: actor, summary: summary)
+        return try activate(files: files, installed: installed, scope: scope, reason: reason, conflicts: conflicts, confirmed: confirmed, actor: actor)
     }
 
     /// Aktiviert genau diese Datei, unabhängig von der automatischen Auswahl.
     public func activate(file path: String, scope: ActivationScope, reason: Reason = .manual, conflicts: ConflictPolicy = .ask,
                          actor: String = "Nutzer") throws -> ActivationResult {
         guard let f = catalog.faces.first(where: { $0.path == path && $0.usable }) else { throw StoreError.notFound(path) }
-        guard !f.format.isWebFont, f.kind.isLibrary else { throw FontSystemError("Diese Datei lässt sich nicht aktivieren") }
-        return try activate(files: [f], enabling: [], scope: scope, reason: reason, conflicts: conflicts, confirmed: true, actor: actor, summary: .init())
+        guard !f.format.isWebFont else { throw FontSystemError("Diese Datei lässt sich nicht aktivieren") }
+        let library = f.kind.isLibrary
+        return try activate(files: library ? [f] : [], installed: library ? [] : [f], scope: scope, reason: reason, conflicts: conflicts, confirmed: true, actor: actor)
     }
 
-    private func activate(files: [CatalogFace], enabling: Set<String>, scope: ActivationScope, reason: Reason, conflicts policy: ConflictPolicy,
-                          confirmed: Bool, actor: String, summary start: ActivationSummary) throws -> ActivationResult {
-        var summary = start
-        let ids = Set(files.map(\.fileId))
+    /// `installed` sind Schriften, die schon im System liegen: Sie werden nur eingeschaltet, nie angemeldet.
+    private func activate(files: [CatalogFace], installed: [CatalogFace], scope: ActivationScope, reason: Reason, conflicts policy: ConflictPolicy,
+                          confirmed: Bool, actor: String) throws -> ActivationResult {
+        var summary = ActivationSummary()
+        let off = try disabledInstalled()
+        // Was schon an ist, braucht keine Prüfung auf andere Versionen und keine Rückfrage
+        let hidden = installed.filter { !catalog.activePaths.contains($0.path) }
+        let ids = Set((files + hidden).map(\.fileId))
         let all = catalog.faces.filter { ids.contains($0.fileId) }
         if !confirmed, all.count > Self.confirmationLimit { return .needsConfirmation(faces: all.count) }
 
@@ -140,15 +147,25 @@ extension FontManager {
         summary.alreadyActive += identical.count
 
         let go = files.filter { !blocked.contains($0.fileId) }
-        let title = go.count == 1 ? "\(go[0].fullName) aktiviert" : "\(go.count) Schriften aktiviert"
+        let on = installed.filter { !blocked.contains($0.fileId) }
+        let enable = Set(on.filter { off.contains($0.path) || !catalog.activePaths.contains($0.path) }.map(\.path))
+        // Was jemand außerhalb der App ausgeschaltet hat, erst als ausgeschaltet vermerken. So führt Rückgängig dorthin zurück.
+        for p in enable.subtracting(off) {
+            try store.db.write { try $0.execute(sql: "INSERT OR IGNORE INTO disabled_installed(path) VALUES(?)", arguments: [p]) }
+        }
+        let chosen = go + on
+        let title = chosen.count == 1 ? "\(chosen[0].fullName) aktiviert" : "\(chosen.count) Schriften aktiviert"
         try store.perform(title, actor: actor) { db in
             for p in replace { try Self.turnOff(db, p, library: self.isLibrary(p)) }
-            for p in enabling { try db.execute(sql: "DELETE FROM disabled_installed WHERE path=?", arguments: [p]) }
-            for f in go {
+            // Von Hand und dauerhaft: wieder ganz normal an. Sonst nur so lange, wie der Grund besteht.
+            let lasting = reason == .manual && scope == .persistent
+            if lasting { for p in enable { try db.execute(sql: "DELETE FROM disabled_installed WHERE path=?", arguments: [p]) } }
+            for f in go + (lasting ? [] : on.filter { reason != .manual || enable.contains($0.path) }) {
                 try db.execute(sql: "INSERT INTO activation_reason(fileId, scope, kind, ref) VALUES(?,?,?,?) ON CONFLICT(fileId, kind, ref) DO UPDATE SET scope=excluded.scope",
                                arguments: [f.fileId, scope.rawValue, reason.kind, reason.ref])
             }
             if case .set(let id) = reason {
+                try db.execute(sql: "DELETE FROM set_excluded WHERE setId=?", arguments: [id])
                 try db.execute(sql: "INSERT INTO active_set(setId, scope) VALUES(?,?) ON CONFLICT(setId) DO UPDATE SET scope=excluded.scope", arguments: [id, scope.rawValue])
             }
         }
@@ -157,25 +174,24 @@ extension FontManager {
             let ours = try store.db.read { try Bool.fetchOne($0, sql: "SELECT EXISTS(SELECT 1 FROM registered WHERE path=?)", arguments: [p]) ?? false }
             if !ours, let s = system.scope(of: p) { try? system.unregister(p, s) }
         }
-        for p in replace where !isLibrary(p) {
-            do { try system.setEnabled(p, false); summary.deactivated += 1 } catch { summary.errors[p] = error.localizedDescription }
-        }
-        for p in enabling {
-            do { try system.setEnabled(p, true); summary.activated += 1 } catch { summary.errors[p] = error.localizedDescription }
-        }
-        let r = try reconcile()
+        let r = try reconcile(enable: enable)
         summary.activated += r.activated
         summary.deactivated += r.deactivated
-        summary.alreadyActive += go.count - r.activatedPaths.intersection(go.map(\.path)).count - r.errors.keys.filter { p in go.contains { $0.path == p } }.count
+        let paths = Set(chosen.map(\.path))
+        summary.alreadyActive += chosen.count - r.activatedPaths.intersection(paths).count - paths.intersection(r.errors.keys).count
         summary.errors.merge(r.errors) { a, _ in a }
         try reloadState()
         return .done(summary)
     }
 
     private static func turnOff(_ db: Database, _ path: String, library: Bool) throws {
-        if library {
-            try db.execute(sql: "DELETE FROM activation_reason WHERE fileId=(SELECT id FROM file WHERE path=?)", arguments: [path])
-        } else {
+        // Gehört die Datei zu einem aktiven Set, merken: Sie bleibt aus, bis das Set neu aktiviert wird
+        try db.execute(sql: """
+        INSERT OR IGNORE INTO set_excluded(setId, fileId) SELECT CAST(ref AS INTEGER), fileId FROM activation_reason
+        WHERE kind='set' AND fileId=(SELECT id FROM file WHERE path=?)
+        """, arguments: [path])
+        try db.execute(sql: "DELETE FROM activation_reason WHERE fileId=(SELECT id FROM file WHERE path=?)", arguments: [path])
+        if !library {
             try db.execute(sql: "INSERT OR IGNORE INTO disabled_installed(path) VALUES(?)", arguments: [path])
         }
     }
@@ -203,9 +219,6 @@ extension FontManager {
             for p in library { try Self.turnOff(db, p, library: true) }
             for p in installed { try Self.turnOff(db, p, library: false) }
         }
-        for p in installed {
-            do { try system.setEnabled(p, false); summary.deactivated += 1 } catch { summary.errors[p] = error.localizedDescription }
-        }
         let r = try reconcile()
         summary.deactivated += r.deactivated
         summary.errors.merge(r.errors) { a, _ in a }
@@ -228,6 +241,7 @@ extension FontManager {
     public func deactivateSet(_ id: Int64, actor: String = "Nutzer") throws -> ActivationSummary {
         try store.perform("Set deaktiviert", actor: actor) { db in
             try db.execute(sql: "DELETE FROM active_set WHERE setId=?", arguments: [id])
+            try db.execute(sql: "DELETE FROM set_excluded WHERE setId=?", arguments: [id])
             try db.execute(sql: "DELETE FROM activation_reason WHERE kind='set' AND ref=?", arguments: [String(id)])
         }
         let r = try reconcile()
@@ -250,8 +264,9 @@ extension FontManager {
             changed = true
         }
         for (id, scope) in active {
-            let files = try chooseFiles(catalog.keys(inSet: id))
-            let want = Set(files.filter { f in system.activePath(for: f.psName).map { $0 == f.path } ?? true }.map(\.fileId))
+            let keys = catalog.keys(inSet: id), library = try chooseFiles(keys), files = library + systemFiles(keys, besides: library)
+            let excluded = try store.db.read { Set(try Int64.fetchAll($0, sql: "SELECT fileId FROM set_excluded WHERE setId=?", arguments: [id])) }
+            let want = Set(files.filter { f in system.activePath(for: f.psName).map { $0 == f.path } ?? true }.map(\.fileId)).subtracting(excluded)
             let have = try store.db.read { Set(try Int64.fetchAll($0, sql: "SELECT fileId FROM activation_reason WHERE kind='set' AND ref=?", arguments: [String(id)])) }
             let all = Set(files.map(\.fileId))
             let add = want.subtracting(have), drop = have.subtracting(all)
@@ -270,13 +285,25 @@ extension FontManager {
     struct Reconciled { var activated = 0, deactivated = 0; var activatedPaths = Set<String>(); var errors: [String: String] = [:] }
 
     /// Bringt macOS auf den gewünschten Stand. Meldet nur ab, was die App selbst angemeldet hat.
+    /// `enable`: Schriften im System, die gerade eingeschaltet werden sollen, auch wenn sie nirgends mehr als ausgeschaltet stehen.
     @discardableResult
-    func reconcile() throws -> Reconciled {
+    func reconcile(enable: Set<String> = []) throws -> Reconciled {
         var out = Reconciled()
+        // Ausgeschaltete installierte und Adobe-Schriften bleiben aus, solange kein Grund besteht (Set, Dokument, Claude, temporär)
+        let off = try disabledInstalled()
+        var turnOn = enable.subtracting(off)
+        if !off.isEmpty {
+            let needed = try store.db.read { Set(try String.fetchAll($0, sql: "SELECT path FROM file JOIN activation_reason ON file.id=fileId")) }
+            let active = system.activePaths()
+            turnOn.formUnion(off.intersection(needed).subtracting(active))
+            for p in off.subtracting(needed).intersection(active).sorted() {
+                do { try system.setEnabled(p, false); out.deactivated += 1 } catch { out.errors[p] = error.localizedDescription }
+            }
+        }
         let (want, have) = try store.db.read { db in
             let want = try Row.fetchAll(db, sql: """
             SELECT file.path, max(scope='persistent') FROM activation_reason JOIN file ON file.id=fileId JOIN root ON root.id=rootId
-            WHERE status='ok' AND available=1 AND paused=0 GROUP BY file.path
+            WHERE status='ok' AND available=1 AND paused=0 AND root.kind IN ('own', 'google') GROUP BY file.path
             """).reduce(into: [String: ActivationScope]()) { $0[$1[0]] = ($1[1] as Bool) ? .persistent : .session }
             let have = try Row.fetchAll(db, sql: "SELECT path, scope FROM registered")
                 .reduce(into: [String: ActivationScope]()) { $0[$1[0]] = ActivationScope(rawValue: $1[1]) }
@@ -299,6 +326,10 @@ extension FontManager {
                 try store.db.write { try $0.execute(sql: "DELETE FROM activation_reason WHERE fileId=(SELECT id FROM file WHERE path=?)", arguments: [p]) }
             }
         }
+        // Zuletzt, damit eine ersetzte Datei vorher abgemeldet ist. Fehlende Dateien kommen dran, sobald sie wieder da sind.
+        for p in turnOn.sorted() where FileManager.default.fileExists(atPath: p) {
+            do { try system.setEnabled(p, true); out.activated += 1; out.activatedPaths.insert(p) } catch { out.errors[p] = error.localizedDescription }
+        }
         return out
     }
 
@@ -314,7 +345,6 @@ extension FontManager {
             try store.setMeta("login", now)
         }
         try reconcile()
-        for p in try disabledInstalled() where system.activePaths().contains(p) { try? system.setEnabled(p, false) }
         try reloadState()
     }
 
@@ -348,7 +378,7 @@ extension FontManager {
         var s = ActivationSummary()
         let off = try disabledInstalled()
         try store.perform("Notausgang: alles zurückgesetzt") { db in
-            for t in ["activation_reason", "active_set", "disabled_installed"] { try db.execute(sql: "DELETE FROM \(t)") }
+            for t in ["activation_reason", "active_set", "disabled_installed", "set_excluded"] { try db.execute(sql: "DELETE FROM \(t)") }
         }
         for p in off {
             do { try system.setEnabled(p, true); s.activated += 1 } catch { s.errors[p] = error.localizedDescription }

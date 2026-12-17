@@ -146,3 +146,23 @@ import Testing
         #expect(try await m.activateSet(a, scope: .session).summary?.notes == ["Das Set ist leer"])
     }
 }
+
+@Suite struct ActiveSetTests {
+    @Test("Einzeln ausgeschaltete Schrift eines aktiven Sets bleibt aus, bis das Set neu aktiviert wird")
+    func stayOff() async throws {
+        let s = try Sandbox(), sys = FakeFontSystem(), m = try await s.manager(sys)
+        let set = try await m.edit { let i = try $0.createSet("S"); try $0.add([.family("ZZ Alpha"), .family("ZZ Beta")], toSet: i); return i }
+        _ = try await m.activateSet(set, scope: .session)
+        #expect(sys.registered.count == 3)
+        _ = try await m.deactivate([.family("ZZ Beta")])
+        try await m.edit { try $0.tag([.family("ZZ Gamma")], with: ["x"]) }
+        try await m.edit { try $0.add([.family("ZZ Delta")], toSet: set) }
+        #expect(sys.registered.count == 3 && !sys.registered.keys.contains { $0.contains("ZZBeta") })
+        try await m.undo(count: 2)
+        try await m.undo()
+        #expect(sys.registered.count == 3 && sys.registered.keys.contains { $0.contains("ZZBeta") })
+        _ = try await m.deactivate([.family("ZZ Beta")])
+        _ = try await m.activateSet(set, scope: .session)
+        #expect(sys.registered.count == 3 && sys.registered.keys.contains { $0.contains("ZZBeta") })
+    }
+}
