@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ContentView: View {
     @Environment(AppModel.self) private var model
+    @AppStorage("karten") private var cards = true
     var body: some View {
         @Bindable var model = model
         NavigationSplitView {
@@ -18,6 +19,7 @@ struct ContentView: View {
                     case .history: HistoryView()
                     case .google: GoogleView()
                     default:
+                        if cards { CardStack() } else {
                         // Feste Aufteilung: Ein HSplitView, dessen Mindestbreite vom Inhalt abhängt, gerät in eine Layout-Schleife und stürzt ab
                         GeometryReader { g in
                             HStack(spacing: 0) {
@@ -25,6 +27,7 @@ struct ContentView: View {
                                 Divider()
                                 DetailView().frame(width: max(0, g.size.width - max(380, g.size.width * 0.45) - 1), height: g.size.height).clipped()
                             }
+                        }
                         }
                     }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -35,6 +38,15 @@ struct ContentView: View {
                 }.padding(6).background(.bar)
             }
         }
+        .toolbar {
+            ToolbarItem {
+                Picker("Ansicht", selection: $cards) {
+                    Label("Karten", systemImage: "rectangle.stack").tag(true)
+                    Label("Liste", systemImage: "list.bullet").tag(false)
+                }.pickerStyle(.segmented).help("Karten: zum Arbeiten. Liste: mehrere Familien auf einmal wählen")
+            }
+        }
+        .preferredColorScheme(cards ? .dark : nil)
         .searchable(text: $model.search, prompt: "Name oder Filter, z. B. tag:elegant NICHT tag:trial")
         .alert(model.question?.title ?? "", isPresented: Binding(get: { model.question != nil }, set: { if !$0 { model.question = nil } }), presenting: model.question) { q in
             ForEach(Array(q.choices.enumerated()), id: \.offset) { _, c in Button(c.label, role: c.destructive ? .destructive : nil) { c.run() } }

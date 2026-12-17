@@ -6,6 +6,7 @@ import FontManagerCore
 import FontPreview
 import FontStore
 import Observation
+import SwiftUI
 
 struct FamilyRow: Identifiable, Hashable {
     var id: String { name }
@@ -60,6 +61,7 @@ final class AppModel {
             switch ProcessInfo.processInfo.environment["FONTMANAGER_PROBELAUF"] {
             case "ansichten": await walkThrough()
             case "aktivieren": await massActivation()
+            case "bild": snapshot()
             default: break
             }
         } catch { message = error.localizedDescription }
@@ -97,6 +99,24 @@ final class AppModel {
         }
         print("Probelauf bestanden: \(rows.count) Familien in zwei Ansichten, langsamste \(slowest.1) mit \(slowest.0)")
         UserDefaults.standard.set(0, forKey: "ansicht")
+        NSApp.terminate(nil)
+    }
+
+    /// Zeichnet die ersten Karten in eine PNG-Datei (FONTMANAGER_BILD) und beendet das Programm. Für Prüfungen ohne Bildschirmzugriff.
+    private func snapshot() {
+        let open = ProcessInfo.processInfo.environment["FONTMANAGER_OFFEN"]
+        let shown = Array(rows.prefix(9).enumerated())
+        let view = VStack(spacing: -10) {
+            ForEach(shown, id: \.element.id) { i, row in
+                Card(row: row, color: Palette.color(i), sample: "", size: 34, open: row.name == open, toggleOpen: {})
+            }
+        }.padding(16).frame(width: 1000).background(Color(white: 0.09)).environment(self)
+        let r = ImageRenderer(content: view)
+        r.scale = 2
+        if let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+           let png = rep.representation(using: .png, properties: [:]) {
+            try? png.write(to: URL(fileURLWithPath: ProcessInfo.processInfo.environment["FONTMANAGER_BILD"] ?? "/dev/null"))
+        }
         NSApp.terminate(nil)
     }
 
