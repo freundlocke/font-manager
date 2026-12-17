@@ -26,6 +26,7 @@ import Testing
             let t = ContinuousClock.now
             _ = c.families(rule)
             let d = ContinuousClock.now - t
+            print("Suche", q, d)
             #expect(d < .milliseconds(100), "\(q): \(d)")
         }
     }

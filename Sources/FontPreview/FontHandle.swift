@@ -55,21 +55,34 @@ extension FontHandle {
         let bitmap = set.bitmapRepresentation
         // Aufbau: 8192 Byte für Ebene 0, danach je weitere Ebene 1 Byte Nummer und 8192 Byte
         func plane(_ p: UInt32, _ start: Int) {
+            var scalars: [UInt32] = []
             for i in 0..<8192 where start + i < bitmap.count && bitmap[start + i] != 0 {
-                for bit in 0..<8 where bitmap[start + i] & (1 << bit) != 0 {
-                    let u = p << 16 | UInt32(i * 8 + bit)
-                    if let g = glyph(for: u) { map[g, default: []].append(u) }
-                }
+                for bit in 0..<8 where bitmap[start + i] & (1 << bit) != 0 { scalars.append(p << 16 | UInt32(i * 8 + bit)) }
             }
+            // Alle Zeichen einer Ebene in einem Aufruf: bei CJK-Schriften sonst mehrere Sekunden
+            let width = p == 0 ? 1 : 2
+            var units: [UniChar] = []
+            units.reserveCapacity(scalars.count * width)
+            for u in scalars {
+                if p == 0 { units.append(UniChar(u)) } else { let v = u - 0x10000; units.append(UniChar(0xD800 + (v >> 10))); units.append(UniChar(0xDC00 + (v & 0x3FF))) }
+            }
+            var out = [CGGlyph](repeating: 0, count: units.count)
+            CTFontGetGlyphsForCharacters(font, units, &out, units.count)
+            for (i, u) in scalars.enumerated() where out[i * width] != 0 { map[out[i * width], default: []].append(u) }
         }
         plane(0, 0)
         var o = 8192
         while o < bitmap.count { plane(UInt32(bitmap[o]), o + 1); o += 8193 }
-        return (0..<count).map { i in
-            let id = UInt16(truncatingIfNeeded: i)
-            let name = CTFontCopyNameForGlyph(font, id) as String?
-            return Glyph(id: id, name: name ?? "glyph\(i)", unicodes: map[id] ?? [])
+        // Core Text braucht rund 70 µs je Name; bei CJK-Schriften mit 60.000 Glyphen lohnt sich die Aufteilung auf alle Kerne
+        var names = [String?](repeating: nil, count: count)
+        let block = 512, handle = self
+        names.withUnsafeMutableBufferPointer { out in
+            nonisolated(unsafe) let out = out
+            DispatchQueue.concurrentPerform(iterations: (count + block - 1) / block) { n in
+                for i in n * block..<min(count, (n + 1) * block) { out[i] = CTFontCopyNameForGlyph(handle.font, CGGlyph(i)) as String? }
+            }
         }
+        return (0..<count).map { Glyph(id: UInt16($0), name: names[$0] ?? "glyph\($0)", unicodes: map[UInt16($0)] ?? []) }
     }
 
     public func glyph(for scalar: UInt32) -> UInt16? {

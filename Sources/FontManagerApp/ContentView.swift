@@ -17,9 +17,13 @@ struct ContentView: View {
                     case .folders: FoldersView()
                     case .history: HistoryView()
                     default:
-                        HSplitView {
-                            FamilyList().frame(minWidth: 400, idealWidth: 460)
-                            DetailView().frame(minWidth: 400, maxWidth: .infinity, maxHeight: .infinity)
+                        // Feste Aufteilung: Ein HSplitView, dessen Mindestbreite vom Inhalt abhängt, gerät in eine Layout-Schleife und stürzt ab
+                        GeometryReader { g in
+                            HStack(spacing: 0) {
+                                FamilyList().frame(width: max(380, g.size.width * 0.45))
+                                Divider()
+                                DetailView().frame(width: max(0, g.size.width - max(380, g.size.width * 0.45) - 1), height: g.size.height).clipped()
+                            }
                         }
                     }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)

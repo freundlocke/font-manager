@@ -7,7 +7,7 @@ import SwiftUI
 struct DetailView: View {
     @Environment(AppModel.self) private var model
     @State private var faceID: Int64?
-    @State private var tab = 0
+    @AppStorage("ansicht") private var tab = 0
 
     var body: some View {
         if model.selection.count == 1, let family = model.selection.first {
@@ -77,8 +77,8 @@ struct TextPreview: View {
                     Text("links").tag(TextSettings.Alignment.left); Text("mittig").tag(TextSettings.Alignment.center)
                     Text("rechts").tag(TextSettings.Alignment.right); Text("Block").tag(TextSettings.Alignment.justified)
                 }.fixedSize()
-                Toggle("Silbentrennung", isOn: $settings.hyphenation)
             }
+            Toggle("Silbentrennung", isOn: $settings.hyphenation)
             TextField("Eigener Text", text: $text, axis: .vertical).lineLimit(1...4)
             Grid(alignment: .leading) {
                 slider("Größe", $settings.size, 6...96)
@@ -134,14 +134,15 @@ struct GlyphView: View {
     @Environment(AppModel.self) private var model
     let handle: FontHandle
     @State private var glyphs: [Glyph] = []
+    @State private var shown: [Glyph] = []
+    @State private var loading = true
     @State private var query = ""
     @State private var selected: UInt16?
 
     var body: some View {
-        let shown = FontHandle.search(query, in: glyphs)
         VStack(alignment: .leading) {
             TextField("Zeichen, U+00DF oder Name", text: $query)
-            Text("\(shown.count) Glyphen").foregroundStyle(.secondary)
+            Text(loading ? "Lese Glyphen …" : "\(shown.count) Glyphen").foregroundStyle(.secondary)
             Table(shown, selection: $selected) {
                 TableColumn("Form") { g in GlyphShape(handle: handle, glyph: g.id).frame(width: 40, height: 26) }.width(60)
                 TableColumn("Unicode") { g in Text(g.unicodeText ?? "ohne") }.width(80)
@@ -158,7 +159,14 @@ struct GlyphView: View {
                     }
                 }
             }
-        }.task { glyphs = handle.glyphs() }
+        }
+        .task {
+            let h = handle
+            glyphs = await Task.detached { h.glyphs() }.value
+            loading = false
+            shown = FontHandle.search(query, in: glyphs)
+        }
+        .onChange(of: query) { shown = FontHandle.search(query, in: glyphs) }
     }
 
     private func copy(_ s: String) {

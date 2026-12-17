@@ -28,7 +28,7 @@ public struct CatalogFace: Sendable, Identifiable {
     public var usable: Bool
     public var psName: String, family: String, style: String, fullName: String, version: FontVersion
     public var weight: Int, italic: Bool, mono: Bool, glyphs: Int, axes: [String]
-    let haystack: String
+    let haystack: [UInt8], foldedFamily: [UInt8]
 }
 
 /// Momentaufnahme der ganzen Bibliothek im Arbeitsspeicher. Suche und Filter laufen ausschließlich hier.
@@ -50,6 +50,13 @@ public struct Catalog: Sendable {
         if s.utf8.allSatisfy({ $0 < 128 }) { return s.lowercased() }
         return s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
     }
+    /// Bytevergleich statt Zeichenvergleich: beide Seiten sind schon vereinheitlicht
+    static func contains(_ text: [UInt8], _ part: String) -> Bool {
+        var part = part
+        return part.withUTF8 { p in
+            p.isEmpty || text.withUnsafeBytes { t in memmem(t.baseAddress, t.count, p.baseAddress, p.count) != nil }
+        }
+    }
     static func nameKey(_ s: String) -> String { s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
 
     init(_ db: Database) throws {
@@ -68,7 +75,7 @@ public struct Catalog: Sendable {
                 id: r[0], fileId: r[1], index: r[2], path: r[3], root: r[4], kind: r[5], format: r[6], sha256: r[7],
                 usable: status == .ok && available, psName: ps, family: family, style: style, fullName: full,
                 version: FontVersion(r[15]), weight: r[16], italic: r[17], mono: r[18], glyphs: r[19],
-                axes: axes.split(separator: " ").map(String.init), haystack: Self.fold("\(family) \(style) \(ps) \(full)")))
+                axes: axes.split(separator: " ").map(String.init), haystack: Array(Self.fold("\(family) \(style) \(ps) \(full)").utf8), foldedFamily: Array(Self.fold(family).utf8)))
         }
         try loadTagsAndSets(db)
     }
@@ -154,8 +161,8 @@ public struct Catalog: Sendable {
         case .all(let x): x.allSatisfy { test($0, f, sets) }
         case .any(let x): x.contains { test($0, f, sets) }
         case .not(let x): !test(x, f, sets)
-        case .text(let s): f.haystack.contains(s)
-        case .family(let s): Self.fold(f.family).contains(s)
+        case .text(let s): Self.contains(f.haystack, s)
+        case .family(let s): Self.contains(f.foldedFamily, s)
         case .tag(let id): Int64(id).map { tags(of: f).contains($0) } ?? false
         case .format(let x): f.format == x
         case .axis(let a): f.axes.contains(a)

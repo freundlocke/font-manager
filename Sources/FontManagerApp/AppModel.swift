@@ -54,7 +54,61 @@ final class AppModel {
             await refresh()
             if roots.isEmpty { section = .folders; message = "Füge zuerst einen Ordner mit Schriften hinzu." } else { await sync() }
             await manager.startWatching()
+            switch ProcessInfo.processInfo.environment["FONTMANAGER_PROBELAUF"] {
+            case "ansichten": await walkThrough()
+            case "aktivieren": await massActivation()
+            default: break
+            }
         } catch { message = error.localizedDescription }
+    }
+
+    /// Wählt jede Familie einmal in beiden Ansichten aus und beendet das Programm. Findet Abstürze der Oberfläche.
+    private func walkThrough() async {
+        var slowest = (Duration.zero, "")
+        for view in [0, 1] {
+            UserDefaults.standard.set(view, forKey: "ansicht")
+            for row in rows {
+                let t = ContinuousClock.now
+                selection = [row.name]
+                for _ in 0..<3 { try? await Task.sleep(for: .milliseconds(5)) }
+                let d = ContinuousClock.now - t
+                if d > slowest.0 { slowest = (d, row.name) }
+            }
+        }
+        print("Probelauf bestanden: \(rows.count) Familien in zwei Ansichten, langsamste \(slowest.1) mit \(slowest.0)")
+        UserDefaults.standard.set(0, forKey: "ansicht")
+        NSApp.terminate(nil)
+    }
+
+    /// Aktiviert alle Familien eines Filters temporär und misst, wie lange die Oberfläche höchstens stillsteht. Danach Notausgang.
+    private func massActivation() async {
+        guard let manager else { return }
+        search = ProcessInfo.processInfo.environment["FONTMANAGER_FILTER"] ?? "ist:mono"
+        let keys = rows.map { FontKey.family($0.name) }
+        var pause = Duration.zero, running = true
+        let clock = Task { @MainActor in
+            var last = ContinuousClock.now
+            while running {
+                try? await Task.sleep(for: .milliseconds(10))
+                let now = ContinuousClock.now
+                pause = max(pause, now - last); last = now
+            }
+        }
+        func step(_ name: String, _ work: () async throws -> ActivationSummary?) async {
+            pause = .zero
+            let t = ContinuousClock.now
+            let s = try? await work()
+            await refresh()
+            print("\(name): \(s.map(text) ?? "Fehler"); Dauer \(ContinuousClock.now - t), längste Pause der Oberfläche \(pause)")
+        }
+        await step("Aktivieren") {
+            if case .done(let s) = try await manager.activate(keys, scope: .session, conflicts: .skip, confirmed: true) { return s }
+            return nil
+        }
+        await step("Notausgang") { try await manager.reset() }
+        running = false
+        await clock.value
+        NSApp.terminate(nil)
     }
 
     func refresh() async {

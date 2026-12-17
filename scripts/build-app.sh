@@ -8,6 +8,8 @@ swift build -c release --product fontctl
 BIN="$(swift build -c release --show-bin-path)"
 APP="dist/Font-Manager.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+# Erst löschen: Überschreiben würde eine noch laufende Instanz beschädigen
+rm -f "$APP/Contents/MacOS/Font-Manager" "$APP/Contents/MacOS/fontctl"
 cp "$BIN/FontManagerApp" "$APP/Contents/MacOS/Font-Manager"
 cp "$BIN/fontctl" "$APP/Contents/MacOS/fontctl"
 cat > "$APP/Contents/Info.plist" <<P
