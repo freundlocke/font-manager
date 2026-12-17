@@ -7,18 +7,23 @@ let package = Package(
     products: [
         .executable(name: "FontManagerApp", targets: ["FontManagerApp"]),
         .executable(name: "fontctl", targets: ["fontctl"]),
+        .executable(name: "fontmanager-mcp", targets: ["fontmanager-mcp"]),
     ],
     dependencies: [
         .package(url: "https://github.com/groue/GRDB.swift.git", from: "7.0.0"),
+        // Offizielles MCP-SDK, nur für das kleine Hilfsprogramm; genau diese Version ist ohne Xcode getestet (S11)
+        .package(url: "https://github.com/modelcontextprotocol/swift-sdk.git", exact: "0.12.1"),
     ],
     targets: [
         .target(name: "FontLibrary"),
         .target(name: "FontStore", dependencies: ["FontLibrary", .product(name: "GRDB", package: "GRDB.swift")]),
         .target(name: "FontActivation", dependencies: ["FontLibrary"]),
         .target(name: "FontPreview", dependencies: ["FontLibrary"]),
-        .target(name: "FontManagerCore", dependencies: ["FontLibrary", "FontStore", "FontActivation", "FontPreview"]),
+        .target(name: "FontBridge"),
+        .target(name: "FontManagerCore", dependencies: ["FontLibrary", "FontStore", "FontActivation", "FontPreview", "FontBridge"]),
+        .executableTarget(name: "fontmanager-mcp", dependencies: ["FontBridge", .product(name: "MCP", package: "swift-sdk")]),
         .executableTarget(name: "fontctl", dependencies: ["FontManagerCore"]),
         .executableTarget(name: "FontManagerApp", dependencies: ["FontManagerCore"]),
-        .testTarget(name: "FontManagerTests", dependencies: ["FontManagerCore"]),
+        .testTarget(name: "FontManagerTests", dependencies: ["FontManagerCore", "FontBridge", "fontmanager-mcp"]),
     ]
 )

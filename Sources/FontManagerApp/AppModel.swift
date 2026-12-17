@@ -1,5 +1,6 @@
 import AppKit
 import FontActivation
+import FontBridge
 import FontLibrary
 import FontManagerCore
 import FontPreview
@@ -36,6 +37,7 @@ final class AppModel {
     var searchError = ""
     var busy = false
     var question: Question?
+    private var bridge: BridgeServer?
 
     init() {
         do { manager = try FontManager() } catch {
@@ -54,12 +56,30 @@ final class AppModel {
             await refresh()
             if roots.isEmpty { section = .folders; message = "Füge zuerst einen Ordner mit Schriften hinzu." } else { await sync() }
             await manager.startWatching()
+            startAssistant(manager)
             switch ProcessInfo.processInfo.environment["FONTMANAGER_PROBELAUF"] {
             case "ansichten": await walkThrough()
             case "aktivieren": await massActivation()
             default: break
             }
         } catch { message = error.localizedDescription }
+    }
+
+    /// Socket für das Hilfsprogramm `fontmanager-mcp` (F12). Größere Aktivierungen bestätigst du hier in der App.
+    private func startAssistant(_ manager: FontManager) {
+        let service = AssistantService(manager: manager) { text in
+            await MainActor.run {
+                NSApp.activate()
+                let a = NSAlert()
+                a.messageText = "Anfrage von Claude"
+                a.informativeText = text + "\n\nSehr viele aktive Schriften machen Programme langsamer."
+                a.addButton(withTitle: "Ablehnen")
+                a.addButton(withTitle: "Aktivieren")
+                return a.runModal() == .alertSecondButtonReturn
+            }
+        }
+        do { bridge = try BridgeServer { await service.handle($0) } }
+        catch { message = "Claude-Zugang nicht verfügbar: \(error.localizedDescription)" }
     }
 
     /// Wählt jede Familie einmal in beiden Ansichten aus und beendet das Programm. Findet Abstürze der Oberfläche.

@@ -76,7 +76,9 @@ import Testing
         for case let u as URL in FileManager.default.enumerator(at: src, includingPropertiesForKeys: nil)! where u.pathExtension == "swift" {
             let t = try String(contentsOf: u, encoding: .utf8)
             trash += t.components(separatedBy: "trashItem(").count - 1
-            for bad in ["removeItem(", "unlink(", "moveItem(", "replaceItem", "recycle(", "rmdir("] { #expect(!t.contains(bad), "\(bad) in \(u.lastPathComponent)") }
+            // Einzige Ausnahme: der Socket für Claude räumt seine eigene Socket-Datei weg, nie eine Schrift
+            let checked = u.lastPathComponent == "Socket.swift" ? t.replacingOccurrences(of: "unlink(path)", with: "") : t
+            for bad in ["removeItem(", "unlink(", "moveItem(", "replaceItem", "recycle(", "rmdir("] { #expect(!checked.contains(bad), "\(bad) in \(u.lastPathComponent)") }
         }
         #expect(trash == 1)
     }

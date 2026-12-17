@@ -90,6 +90,9 @@ open(f"{lib}/liesmich.txt", "w").write("keine Schrift")
 make(f"{out}/installed/ZZInstalled-Regular.ttf", "ZZ Installed")
 for i in range(30):
     make(f"{out}/many/ZZMany{i:03d}-Regular.ttf", f"ZZ Many {i:03d}", chars=list("ABCabc"))
+# 51 Schnitte: knapp über der Grenze für Claude (12.4)
+for i in range(51):
+    make(f"{out}/many51/ZZMore{i:03d}-Regular.ttf", f"ZZ More {i:03d}", chars=list("ABCabc"))
 
 # unabhängige Messwerte für den Vergleich
 ref = {}
