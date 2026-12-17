@@ -1,0 +1,15 @@
+.build/
+dist/
+.DS_Store
+# Schriften, Schlüssel und Datenbanken gehören nie ins Repository
+*.otf
+*.ttf
+*.ttc
+*.otc
+*.woff
+*.woff2
+*.p12
+*.pem
+*.keychain-db
+*.sqlite*
+.env
