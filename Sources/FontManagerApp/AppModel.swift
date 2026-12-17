@@ -13,7 +13,7 @@ struct FamilyRow: Identifiable, Hashable {
 }
 
 enum Section: Hashable {
-    case all, active, adobe, set(Int64), tag(Int64), duplicates, related, problems, folders, history
+    case all, active, adobe, google, set(Int64), tag(Int64), duplicates, related, problems, folders, history
 }
 
 /// Frage an den Nutzer, bevor etwas geschieht.
@@ -245,6 +245,19 @@ final class AppModel {
         guard p.runModal() == .OK, let u = p.url else { return }
         run { try await $0.addFolder(u.path, kind: kind); await self.refresh(); await self.sync(); return nil }
     }
+    /// Lädt eine Familie von Google und aktiviert sie temporär (10.1)
+    func loadGoogle(_ family: String, preferStatic: Bool = false) {
+        run { m in
+            let d = try await m.downloadGoogle(family, preferStatic: preferStatic)
+            guard !d.faces.isEmpty else { return "\(family): keine lesbaren Dateien" }
+            if case .done(let s) = try await m.activate(d.faces, scope: .session, conflicts: .skip, confirmed: true) {
+                return "\(family): \(d.paths.count) Dateien geladen. " + self.text(s)
+            }
+            return nil
+        }
+    }
+    func refreshGoogleCatalog() { run { "\(try await $0.refreshGoogleCatalog().families.count) Familien im Google-Katalog" } }
+
     func openAdobeFonts(_ text: String = "") { NSWorkspace.shared.open(FontManager.adobeFontsPage(searching: text)) }
     func addSystemFolders() { run { try await $0.addSystemFolders(); await self.sync(); return nil } }
     func pause(_ r: Root) { run { try await $0.setPaused(r.id!, !r.paused); return nil } }

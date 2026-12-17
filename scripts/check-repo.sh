@@ -25,6 +25,8 @@ done <<<"$files"
 
 if [[ "${1:-}" == --history ]] && git rev-parse -q --verify HEAD >/dev/null; then
   if hits="$(git log --all --name-only --format= | sort -u | grep -iE "$bad_ext")"; then echo "✗ im Verlauf:"; echo "$hits"; fail=1; fi
+  # Schlüssel auch in alten Fassungen jeder Datei suchen (10.5)
+  if git log --all -p --format= -- . ':!scripts/check-repo.sh' | grep -qE 'AIza[0-9A-Za-z_-]{20,}'; then echo "✗ API-Schlüssel im Verlauf"; fail=1; fi
 fi
 [[ $fail == 0 ]] && echo "✓ Repository sauber"
 exit $fail

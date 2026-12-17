@@ -1,5 +1,6 @@
 import FontLibrary
 import FontManagerCore
+import FontSources
 import FontStore
 import SwiftUI
 
@@ -95,5 +96,51 @@ struct HistoryView: View {
             }
             Button("Letzte Änderung zurücknehmen") { model.undo() }.padding(8)
         }.task(id: model.message) { actions = (try? model.manager?.store.actions()) ?? [] }
+    }
+}
+
+/// Ganzer Google-Katalog, auch Familien ohne Datei (F10). Schlicht, die Gestaltung folgt in Phase 4.
+struct GoogleView: View {
+    @Environment(AppModel.self) private var model
+    @State private var families: [GoogleFonts.Family] = []
+    @State private var states: [String: String] = [:]
+    @State private var fetched: Date?
+    var body: some View {
+        VStack(alignment: .leading) {
+            if fetched == nil {
+                Text("Noch kein Katalog geladen. Dafür braucht es den API-Schlüssel im Schlüsselbund.").foregroundStyle(.secondary).padding(8)
+            }
+            List(families.prefix(500), id: \.family) { f in
+                HStack {
+                    VStack(alignment: .leading) {
+                        Text(f.family)
+                        Text("\(f.category ?? "") · \((f.axes ?? []).isEmpty ? "statisch" : "variabel") · \(f.version)").foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Text(states[f.family] ?? "").foregroundStyle(.secondary)
+                    Button("Laden und aktivieren") { model.loadGoogle(f.family) }
+                    if !(f.axes ?? []).isEmpty { Button("Statisch laden") { model.loadGoogle(f.family, preferStatic: true) } }
+                }
+            }
+            HStack {
+                Text(fetched.map { "\(families.count) Familien, Katalog vom \($0.formatted(date: .abbreviated, time: .shortened))" } ?? "")
+                Spacer()
+                Button("Katalog neu laden") { model.refreshGoogleCatalog() }.disabled(model.busy)
+            }.padding(8)
+        }
+        .task(id: "\(model.search)|\(model.message)") {
+            guard let m = model.manager, let c = m.googleCatalog() else { return }
+            fetched = c.fetched
+            families = c.search(model.search)
+            var s: [String: String] = [:]
+            for f in families.prefix(500) {
+                s[f.family] = switch (try? await m.googleState(f)) ?? .notLoaded {
+                case .notLoaded: ""
+                case .present(let v): v.map { "vorhanden, \($0)" } ?? "vorhanden"
+                case .updateAvailable(let a, let b): "Update \(a) → \(b)"
+                }
+            }
+            states = s
+        }
     }
 }

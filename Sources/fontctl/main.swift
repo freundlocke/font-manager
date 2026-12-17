@@ -3,6 +3,7 @@ import FontActivation
 import FontLibrary
 import FontManagerCore
 import FontPreview
+import FontSources
 import FontStore
 import Foundation
 import UniformTypeIdentifiers
@@ -12,6 +13,7 @@ fontctl – alle Funktionen des Fontmanagers auf der Kommandozeile
 
 Bibliothek   ordner | ordner-dazu <pfad> [own|google] | ordner-weg <nr> | pause <nr> an|aus | systemordner
              sync | beobachten | probleme | status | adobe (Abgleich mit der Systemliste) | adobe-seite [suchtext] (öffnet Adobe Fonts)
+Google       google-katalog (lädt den Katalog neu) | google [suchtext] | google-laden <familie> [--statisch] [--an] [--dauerhaft]
 Suche        suche <filter>          z. B.  suche 'tag:"Kunde A" UND tag:elegant, NICHT tag:trial'
              Felder: tag familie format achse ordner set quelle gewicht:300-500 ist:variabel|aktiv|kursiv|mono
 Aktivieren   an <filter> [--dauerhaft] [--ersetzen|--auslassen] [--ja]      aus <filter>
@@ -39,6 +41,7 @@ args.removeFirst()
 // Hilfsbefehl für die Tests: fragt nur macOS, braucht keine Datenbank
 if command == "system-pfad" { print(CoreTextFontSystem().activePath(for: args[0]) ?? ""); exit(0) }
 
+let preferStatic = flag("--statisch"), andOn = flag("--an")
 let persistent = flag("--dauerhaft"), replace = flag("--ersetzen"), skip = flag("--auslassen"), yes = flag("--ja"), trash = flag("--papierkorb")
 let scope: ActivationScope = persistent ? .persistent : .session
 let policy: ConflictPolicy = replace ? .replace : skip ? .skip : .ask
@@ -115,6 +118,26 @@ do {
         for p in a.notListed { print(off.contains(p) ? "von der App ausgeschaltet" : "anderswo ausgeschaltet", catalog.faces.first { $0.path == p }?.fullName ?? "?", p, separator: "\t") }
         for p in a.unknown { print("nicht eingelesen", p, separator: "\t") }
     case "adobe-seite": NSWorkspace.shared.open(FontManager.adobeFontsPage(searching: args.joined(separator: " ")))
+    case "google-katalog":
+        let c = try await m.refreshGoogleCatalog()
+        print("\(c.families.count) Familien im Katalog, davon \(c.families.filter { !($0.axes ?? []).isEmpty }.count) variabel")
+    case "google":
+        guard let c = m.googleCatalog() else { fail("Noch kein Katalog. Zuerst: fontctl google-katalog") }
+        let found = c.search(args.joined(separator: " "))
+        for f in found {
+            let st = switch try await m.googleState(f) {
+            case .notLoaded: "nicht geladen"
+            case .present(let v): v.map { "vorhanden (\($0))" } ?? "vorhanden (Stand unbekannt)"
+            case .updateAvailable(let a, let b): "Update \(a) → \(b)"
+            }
+            print(f.family, f.category ?? "", (f.axes ?? []).isEmpty ? "statisch" : "variabel " + (f.axes ?? []).map(\.tag).joined(separator: " "), f.version, st, separator: "\t")
+        }
+        print("\(found.count) von \(c.families.count) Familien, Katalog vom \(c.fetched.formatted(date: .numeric, time: .shortened))")
+    case "google-laden":
+        let d = try await m.downloadGoogle(args.joined(separator: " "), preferStatic: preferStatic)
+        print("\(d.paths.count) Dateien geladen, \(d.skipped) waren schon da")
+        d.paths.forEach { print("   \($0)") }
+        if andOn || persistent { show(try await m.activate(d.faces, scope: scope, conflicts: policy, confirmed: yes)) }
     case "suche":
         let t = ContinuousClock.now
         let found = catalog.families(try await m.parse(args.joined(separator: " ")))

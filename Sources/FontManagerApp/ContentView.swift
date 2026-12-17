@@ -16,6 +16,7 @@ struct ContentView: View {
                     case .problems: ProblemsView()
                     case .folders: FoldersView()
                     case .history: HistoryView()
+                    case .google: GoogleView()
                     default:
                         // Feste Aufteilung: Ein HSplitView, dessen Mindestbreite vom Inhalt abhängt, gerät in eine Layout-Schleife und stürzt ab
                         GeometryReader { g in
@@ -60,6 +61,7 @@ struct Sidebar: View {
                 Text("Alle").tag(Section.all)
                 Text("Aktiv").tag(Section.active)
                 Text("Adobe Fonts").tag(Section.adobe)
+                Text("Google-Katalog").tag(Section.google)
                 Text("Ordner").tag(Section.folders)
             }
             SwiftUI.Section("Sets") {

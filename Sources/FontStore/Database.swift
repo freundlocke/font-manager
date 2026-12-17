@@ -88,6 +88,14 @@ public final class FontStore: Sendable {
             """)
             try Self.createUndoTriggers(db, "set_excluded")
         }
+        m.registerMigration("v3") { db in
+            // Von Google geladene Dateien mit Googles Stand („v21“), damit Updates erkennbar sind (F10). Bewusst nicht rückgängig machbar.
+            try db.execute(sql: """
+            CREATE TABLE google_download(path TEXT NOT NULL UNIQUE, family TEXT NOT NULL, version TEXT NOT NULL, variant TEXT NOT NULL,
+              variable INTEGER NOT NULL, date REAL NOT NULL);
+            CREATE INDEX google_download_family ON google_download(family);
+            """)
+        }
         try m.migrate(db)
     }
 

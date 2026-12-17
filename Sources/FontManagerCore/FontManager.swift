@@ -21,6 +21,8 @@ public struct AdobeStatus: Sendable, Equatable {
 public actor FontManager {
     public nonisolated let store: FontStore
     public nonisolated let system: any FontSystem
+    /// Ordner neben der Datenbank: Google-Bestand und -Downloads, Katalog, Socket
+    public nonisolated let dataFolder: String
     public private(set) var catalog = Catalog()
     private var watcher: FolderWatcher?
     private var syncing = false
@@ -35,6 +37,7 @@ public actor FontManager {
 
     public init(databasePath: String? = FontManager.defaultDatabasePath, system: any FontSystem = CoreTextFontSystem()) throws {
         store = try FontStore(path: databasePath)
+        dataFolder = databasePath.map { ($0 as NSString).deletingLastPathComponent } ?? NSTemporaryDirectory() + "fm-\(UUID().uuidString)"
         self.system = system
         catalog = try store.catalog()
         catalog.activePaths = system.activePaths()
