@@ -296,9 +296,9 @@ extension FontManager {
             let needed = try store.db.read { Set(try String.fetchAll($0, sql: "SELECT path FROM file JOIN activation_reason ON file.id=fileId")) }
             let active = system.activePaths()
             turnOn.formUnion(off.intersection(needed).subtracting(active))
-            for p in off.subtracting(needed).intersection(active).sorted() {
-                do { try system.setEnabled(p, false); out.deactivated += 1 } catch { out.errors[p] = error.localizedDescription }
-            }
+            let paths = off.subtracting(needed).intersection(active).sorted()
+            let failed = system.setEnabled(paths, false)
+            for p in paths { if let e = failed[p] { out.errors[p] = e.localizedDescription } else { out.deactivated += 1 } }
         }
         let (want, have) = try store.db.read { db in
             let want = try Row.fetchAll(db, sql: """
@@ -309,26 +309,38 @@ extension FontManager {
                 .reduce(into: [String: ActivationScope]()) { $0[$1[0]] = ActivationScope(rawValue: $1[1]) }
             return (want, have)
         }
-        for (p, s) in have where want[p] != s {
-            do {
-                try system.unregister(p, s)
-                if want[p] == nil { out.deactivated += 1 }
-            } catch { if FileManager.default.fileExists(atPath: p) { out.errors[p] = error.localizedDescription } }
-            try store.db.write { try $0.execute(sql: "DELETE FROM registered WHERE path=?", arguments: [p]) }
+        // Je Umfang ein einziger Aufruf: offene Programme (InDesign, Illustrator) bauen ihre Schriftliste dann einmal neu statt je Datei
+        for scope in [ActivationScope.session, .persistent] {
+            let paths = have.filter { $0.value == scope && want[$0.key] != scope }.map(\.key).sorted()
+            guard !paths.isEmpty else { continue }
+            let failed = system.unregister(paths, scope)
+            for p in paths {
+                if let e = failed[p] { if FileManager.default.fileExists(atPath: p) { out.errors[p] = e.localizedDescription } }
+                else if want[p] == nil { out.deactivated += 1 }
+            }
+            try store.db.write { db in for p in paths { try db.execute(sql: "DELETE FROM registered WHERE path=?", arguments: [p]) } }
         }
-        for (p, s) in want.sorted(by: { $0.key < $1.key }) where have[p] != s || system.scope(of: p) != s {
-            do {
-                try system.register(p, s)
-                try store.db.write { try $0.execute(sql: "INSERT OR REPLACE INTO registered(path, scope) VALUES(?,?)", arguments: [p, s.rawValue]) }
-                if have[p] == nil { out.activated += 1; out.activatedPaths.insert(p) }
-            } catch {
-                out.errors[p] = error.localizedDescription
-                try store.db.write { try $0.execute(sql: "DELETE FROM activation_reason WHERE fileId=(SELECT id FROM file WHERE path=?)", arguments: [p]) }
+        for scope in [ActivationScope.session, .persistent] {
+            let paths = want.filter { $0.value == scope && (have[$0.key] != scope || system.scope(of: $0.key) != scope) }.map(\.key).sorted()
+            guard !paths.isEmpty else { continue }
+            let failed = system.register(paths, scope)
+            try store.db.write { db in
+                for p in paths {
+                    if let e = failed[p] {
+                        out.errors[p] = e.localizedDescription
+                        try db.execute(sql: "DELETE FROM activation_reason WHERE fileId=(SELECT id FROM file WHERE path=?)", arguments: [p])
+                    } else {
+                        try db.execute(sql: "INSERT OR REPLACE INTO registered(path, scope) VALUES(?,?)", arguments: [p, scope.rawValue])
+                        if have[p] == nil { out.activated += 1; out.activatedPaths.insert(p) }
+                    }
+                }
             }
         }
         // Zuletzt, damit eine ersetzte Datei vorher abgemeldet ist. Fehlende Dateien kommen dran, sobald sie wieder da sind.
-        for p in turnOn.sorted() where FileManager.default.fileExists(atPath: p) {
-            do { try system.setEnabled(p, true); out.activated += 1; out.activatedPaths.insert(p) } catch { out.errors[p] = error.localizedDescription }
+        let enable = turnOn.sorted().filter { FileManager.default.fileExists(atPath: $0) }
+        let failedOn = system.setEnabled(enable, true)
+        for p in enable {
+            if let e = failedOn[p] { out.errors[p] = e.localizedDescription } else { out.activated += 1; out.activatedPaths.insert(p) }
         }
         return out
     }

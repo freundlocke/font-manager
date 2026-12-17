@@ -142,6 +142,28 @@ import Testing
         }
     }
 
+    @Test("2.6 Ein schon offenes Programm sieht neue Schriften sofort und bekommt eine einzige Meldung")
+    func runningApp() async throws {
+        let s = try Sandbox(copy: "many"), m = try await s.manager(CoreTextFontSystem())
+        let p = Process(), out = Pipe()
+        p.executableURL = fixtures.deletingLastPathComponent().appending(path: "debug/fontctl")
+        p.arguments = ["lauschen", "ZZMany007-Regular", "3"]
+        p.standardOutput = out
+        try p.run()
+        // erst aktivieren, wenn das Programm läuft und lauscht
+        let ready = out.fileHandleForReading.availableData
+        #expect(String(decoding: ready, as: UTF8.self).contains("bereit"))
+        let r = try await m.activate((0..<30).map { .family(String(format: "ZZ Many %03d", $0)) }, scope: .session).summary
+        #expect(r?.activated == 30)
+        p.waitUntilExit()
+        let line = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).split(separator: " ").map(String.init)
+        _ = try await m.reset()
+        #expect(line.count == 3)
+        #expect(line.first == "1", "30 Schriften, eine Meldung")
+        #expect(line.dropFirst().first == s.path("ZZMany007-Regular.ttf"))
+        #expect(line.last?.trimmingCharacters(in: .whitespacesAndNewlines) == "true", "auch in der Cocoa-Schriftliste des laufenden Programms")
+    }
+
     @Test("2.5 Versionswechsel im echten System")
     func version() async throws {
         let s = try Sandbox(), m = try await s.manager(CoreTextFontSystem())

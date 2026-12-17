@@ -40,6 +40,20 @@ guard let command = args.first else { print(usage); exit(0) }
 args.removeFirst()
 // Hilfsbefehl für die Tests: fragt nur macOS, braucht keine Datenbank
 if command == "system-pfad" { print(CoreTextFontSystem().activePath(for: args[0]) ?? ""); exit(0) }
+// Verhält sich wie ein offenes Programm (InDesign): wartet auf Änderungsmeldungen von macOS und prüft danach, ob die Schrift da ist
+enum Heard { nonisolated(unsafe) static var count = 0 }
+func spin(_ seconds: Double) { _ = CFRunLoopRunInMode(.defaultMode, seconds, false) }
+if command == "lauschen" {
+    let name = args[0], seconds = Double(args.count > 1 ? args[1] : "5") ?? 5
+    // Wie jedes Programm, das schon Schriften benutzt: erst dann meldet sich Core Text bei Änderungen
+    _ = NSFontManager.shared.availableFonts.count
+    CFNotificationCenterAddObserver(CFNotificationCenterGetLocalCenter(), nil, { _, _, _, _, _ in Heard.count += 1 },
+                                    kCTFontManagerRegisteredFontsChangedNotification, nil, .deliverImmediately)
+    print("bereit"); fflush(stdout)
+    spin(seconds)
+    print(Heard.count, CoreTextFontSystem().activePath(for: name) ?? "-", NSFontManager.shared.availableFonts.contains(name))
+    exit(0)
+}
 
 let preferStatic = flag("--statisch"), andOn = flag("--an")
 let persistent = flag("--dauerhaft"), replace = flag("--ersetzen"), skip = flag("--auslassen"), yes = flag("--ja"), trash = flag("--papierkorb")

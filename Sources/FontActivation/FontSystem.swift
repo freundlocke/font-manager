@@ -29,6 +29,24 @@ public protocol FontSystem: Sendable {
     func activePath(for postScriptName: String) -> String?
     /// Wechselt mit jeder Anmeldung. Damit erkennt die App, dass temporäre Schriften abgelaufen sind.
     func loginSession() -> String
+    /// Mehrere Dateien auf einmal. Laufende Programme wie InDesign bekommen dann eine einzige Änderungsmeldung statt einer je Datei.
+    /// Ergebnis: Fehler je Pfad, leer wenn alles geklappt hat.
+    func register(_ paths: [String], _ scope: ActivationScope) -> [String: FontSystemError]
+    func unregister(_ paths: [String], _ scope: ActivationScope) -> [String: FontSystemError]
+    func setEnabled(_ paths: [String], _ enabled: Bool) -> [String: FontSystemError]
+}
+
+extension FontSystem {
+    private func each(_ paths: [String], _ work: (String) throws -> Void) -> [String: FontSystemError] {
+        var out: [String: FontSystemError] = [:]
+        for p in paths {
+            do { try work(p) } catch let e as FontSystemError { out[p] = e } catch { out[p] = FontSystemError(error.localizedDescription) }
+        }
+        return out
+    }
+    public func register(_ paths: [String], _ scope: ActivationScope) -> [String: FontSystemError] { each(paths) { try register($0, scope) } }
+    public func unregister(_ paths: [String], _ scope: ActivationScope) -> [String: FontSystemError] { each(paths) { try unregister($0, scope) } }
+    public func setEnabled(_ paths: [String], _ enabled: Bool) -> [String: FontSystemError] { each(paths) { try setEnabled($0, enabled) } }
 }
 
 public struct CoreTextFontSystem: FontSystem {
@@ -67,6 +85,35 @@ public struct CoreTextFontSystem: FontSystem {
         var e: Unmanaged<CFError>?
         let ok = CTFontManagerUnregisterFontsForURL(url(path), scope.ct, &e)
         try check(ok, e, ignoring: [CTFontManagerError.notRegistered.rawValue])
+    }
+
+    /// Ein Aufruf für alle Dateien. Danach je Datei prüfen; was fehlt, wird einzeln wiederholt, damit der Fehlergrund bekannt ist.
+    public func register(_ paths: [String], _ scope: ActivationScope) -> [String: FontSystemError] {
+        guard paths.count > 1 else { return paths.isEmpty ? [:] : defaultRegister(paths, scope) }
+        CTFontManagerRegisterFontURLs(paths.map { URL(fileURLWithPath: $0) } as CFArray, scope.ct, true, nil)
+        return defaultRegister(paths.filter { self.scope(of: $0) != scope }, scope)
+    }
+
+    public func unregister(_ paths: [String], _ scope: ActivationScope) -> [String: FontSystemError] {
+        guard paths.count > 1 else { return paths.isEmpty ? [:] : defaultUnregister(paths, scope) }
+        CTFontManagerUnregisterFontURLs(paths.map { URL(fileURLWithPath: $0) } as CFArray, scope.ct, nil)
+        return defaultUnregister(paths.filter { self.scope(of: $0) == scope }, scope)
+    }
+
+    public func setEnabled(_ paths: [String], _ enabled: Bool) -> [String: FontSystemError] {
+        var out: [String: FontSystemError] = [:], all: [CTFontDescriptor] = []
+        for p in paths {
+            if let d = CTFontManagerCreateFontDescriptorsFromURL(url(p)) as? [CTFontDescriptor], !d.isEmpty { all += d } else { out[p] = FontSystemError("Schrift nicht lesbar") }
+        }
+        if !all.isEmpty { CTFontManagerEnableFontDescriptors(all as CFArray, enabled) }
+        return out
+    }
+
+    private func defaultRegister(_ paths: [String], _ scope: ActivationScope) -> [String: FontSystemError] {
+        paths.reduce(into: [:]) { out, p in do { try register(p, scope) } catch { out[p] = error as? FontSystemError ?? FontSystemError(error.localizedDescription) } }
+    }
+    private func defaultUnregister(_ paths: [String], _ scope: ActivationScope) -> [String: FontSystemError] {
+        paths.reduce(into: [:]) { out, p in do { try unregister(p, scope) } catch { out[p] = error as? FontSystemError ?? FontSystemError(error.localizedDescription) } }
     }
 
     public func setEnabled(_ path: String, _ enabled: Bool) throws {
