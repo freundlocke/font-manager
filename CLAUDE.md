@@ -48,7 +48,8 @@ Abhängigkeiten laufen nur nach unten. App, `fontctl` und später der MCP-Server
 Wichtig beim Ändern:
 
 - Tags und Sets hängen am Familien- oder PostScript-Namen, nie am Pfad.
-- Eine Schrift bleibt an, solange ein Grund besteht (`Reason`: manual, set, document, assistant). `reconcile()` gleicht macOS an. Nur was in `registered` steht, wird wieder abgemeldet.
+- Eine Schrift bleibt an, solange ein Grund besteht (`Reason`: manual, set, folder, document, assistant). `reconcile()` gleicht macOS an. Nur was in `registered` steht, wird wieder abgemeldet.
+- Ordnerschalter (`Folders.swift`): Es gilt der nächste Schalter nach oben. Eingeschaltete Ordner nehmen neue Dateien beim Abgleich auf (`refreshActiveFolders`).
 - Änderungen an Tags und Sets laufen über `FontManager.edit`. Rückgängig entsteht durch SQLite-Trigger. Neue Tabellen, die rückgängig sein sollen, brauchen ebenfalls Trigger.
 - Schema nur über eine neue Migration erweitern, `v1` nicht mehr ändern.
 - `Duplicates.swift` enthält die einzige Stelle mit `trashItem`. Ein Test prüft das.
@@ -58,12 +59,13 @@ Wichtig beim Ändern:
 
 - Tests benutzen nur erzeugte Schriften und `FakeFontSystem`. `RealSystemTests` melden Testschriften kurz bei macOS an und wieder ab.
 - Läufe mit der echten Bibliothek immer mit eigener Datenbank: `FONTMANAGER_DB=/pfad/test.sqlite`. Danach `fontctl notausgang` mit derselben Datenbank.
-- Probeläufe der App: `FONTMANAGER_PROBELAUF=ansichten` wählt jede Familie einmal aus und beendet sich. `FONTMANAGER_PROBELAUF=aktivieren` mit `FONTMANAGER_FILTER='ist:mono'` aktiviert viele Schriften, misst und räumt auf. Beides nur mit `FONTMANAGER_DB`.
+- Probeläufe der App: `FONTMANAGER_PROBELAUF=ansichten` wählt jede Familie einmal aus und beendet sich. `FONTMANAGER_PROBELAUF=aktivieren` mit `FONTMANAGER_FILTER='ist:mono'` aktiviert viele Schriften, misst und räumt auf. `FONTMANAGER_PROBELAUF=fenster` legt Bilder aller Bereiche in den Ordner `FONTMANAGER_BILD` (die Seitenleiste erscheint darin falsch gefärbt). Alles nur mit `FONTMANAGER_DB`.
 - Nur Instanzen beenden, die du selbst gestartet hast, per Prozessnummer. Kein `pkill`, der Nutzer kann die App offen haben.
 
 ## Bekannte Fallen
 
 - Ohne Xcode, nur Command Line Tools. Das Mindestsystem muss gesetzt sein (`platforms: [.macOS(.v26)]`), sonst startet die App nicht (Fehler -10825).
+- Kein `fixedSize(vertical:)` an Erklärtexten im Hauptbereich: Das Fenster rechnet dann mit riesiger Mindesthöhe und schiebt Kopf und Fuß aus dem Bild.
 - Kein `HSplitView` in der Detailansicht: Er führte zu einer Endlosschleife im Layout und zum Absturz.
 - Antworten auf Schriftanfragen von macOS müssen Datei-Adressen sein. Schrift-Beschreibungen lassen den Empfänger abstürzen.
 - Die App darf keine Sandbox haben, sonst kommen Schriftanfragen nicht an.

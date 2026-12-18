@@ -11,10 +11,19 @@ import SwiftUI
 struct FamilyRow: Identifiable, Hashable {
     var id: String { name }
     var name: String, styles: Int, active: Int, source: String, tags: String
+    /// Schnitte mit Herz
+    var hearts = 0
 }
 
 enum Section: Hashable {
-    case all, active, adobe, google, set(Int64), tag(Int64), duplicates, related, problems, folders, history
+    case all, active, favorites, adobe, installed, google, folder(String), set(Int64), tag(Int64), duplicates, related, problems, folders, history
+}
+
+/// Häufige Filter zum Anklicken, zusätzlich zur Suche
+enum QuickFilter: String, CaseIterable, Identifiable {
+    case active = "Aktiv", favorite = "Favoriten", variable = "Variabel", italic = "Kursiv", mono = "Mono"
+    var id: String { rawValue }
+    var rule: Rule { switch self { case .active: .active; case .favorite: .favorite; case .variable: .variable; case .italic: .italic; case .mono: .monospaced } }
 }
 
 /// Frage an den Nutzer, bevor etwas geschieht.
@@ -32,7 +41,11 @@ final class AppModel {
     var activeSets: Set<Int64> = []
     var section: Section? = .all { didSet { refreshRows() } }
     var search = "" { didSet { refreshRows() } }
+    var quick: Set<QuickFilter> = [] { didSet { refreshRows() } }
     var rows: [FamilyRow] = []
+    var folderTree: [FolderNode] = []
+    var folderSwitches: [String: FolderSwitch] = [:]
+    var expandedFolders: Set<String> = []
     var selection: Set<String> = []
     var message = ""
     var searchError = ""
@@ -62,6 +75,7 @@ final class AppModel {
             case "ansichten": await walkThrough()
             case "aktivieren": await massActivation()
             case "bild": snapshot()
+            case "fenster": await windowTour()
             default: break
             }
         } catch { message = error.localizedDescription }
@@ -99,6 +113,39 @@ final class AppModel {
         }
         print("Probelauf bestanden: \(rows.count) Familien in zwei Ansichten, langsamste \(slowest.1) mit \(slowest.0)")
         UserDefaults.standard.set(0, forKey: "ansicht")
+        NSApp.terminate(nil)
+    }
+
+    /// Geht durch alle Bereiche und legt je ein Bild des eigenen Fensters in den Ordner FONTMANAGER_BILD.
+    private func windowTour() async {
+        let dir = ProcessInfo.processInfo.environment["FONTMANAGER_BILD"] ?? NSTemporaryDirectory()
+        func shot(_ name: String) async {
+            try? await Task.sleep(for: .milliseconds(1200))
+            guard let v = NSApp.windows.first(where: { $0.title == "Font-Manager" })?.contentView?.superview,
+                  let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return print("kein Fenster") }
+            v.cacheDisplay(in: v.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
+        }
+        await shot("alle")
+        if let f = folderTree.first?.children.dropFirst().first { section = .folder(f.path); if let r = rows.first { selection = [r.name] }; await shot("ordner") }
+        let areas: [(String, Section)] = [("favoriten", .favorites), ("adobe", .adobe), ("google", .google), ("verwalten", .folders), ("duplikate", .duplicates),
+                                          ("verwandt", .related), ("probleme", .problems), ("verlauf", .history)]
+        for (n, s) in areas { selection = []; section = s; await shot(n) }
+        // Seitenleiste für sich, samt Auswahl über die Liste selbst
+        func tables(_ v: NSView) -> [NSTableView] { (v as? NSTableView).map { [$0] } ?? v.subviews.flatMap(tables) }
+        if let w = NSApp.windows.first(where: { $0.title == "Font-Manager" }), let v = w.contentView, let t = tables(v).first {
+            print("Darstellung \(t.effectiveAppearance.name.rawValue), \(t.numberOfRows) Zeilen")
+            for r in 0..<min(t.numberOfRows, 16) { t.selectRowIndexes([r], byExtendingSelection: false); try? await Task.sleep(for: .milliseconds(60)); print(r, section.map { "\($0)".suffix(60) } ?? "–") }
+            if let rep = t.bitmapImageRepForCachingDisplay(in: t.bounds) {
+                t.cacheDisplay(in: t.bounds, to: rep)
+                try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/leiste.png"))
+            }
+        }
+        UserDefaults.standard.set(false, forKey: "karten")
+        section = .all; selection = rows.first.map { [$0.name] } ?? []
+        await shot("liste")
+        UserDefaults.standard.removeObject(forKey: "karten")
+        print("Rundgang fertig")
         NSApp.terminate(nil)
     }
 
@@ -156,7 +203,15 @@ final class AppModel {
         catalog = await manager.catalog
         roots = (try? manager.store.roots()) ?? []
         activeSets = (try? await manager.activeSets()) ?? []
+        folderSwitches = (try? await manager.folderSwitches()) ?? [:]
         refreshRows()
+        let (c, r) = (catalog, roots)
+        let tree = await Task.detached { c.folderTree(r) }.value
+        if tree != folderTree {
+            // Neue Ordner zeigen ihre erste Ebene sofort
+            expandedFolders.formUnion(Set(tree.map(\.path)).subtracting(folderTree.map(\.path)))
+            folderTree = tree
+        }
     }
 
     func sync() async {
@@ -177,9 +232,13 @@ final class AppModel {
             do { rule = try RuleParser.parse(search) { s in Int64(s) ?? sets.first { $0.name.caseInsensitiveCompare(s) == .orderedSame }?.id } }
             catch { searchError = error.localizedDescription }
         }
+        if !quick.isEmpty { rule = .all((rule.map { [$0] } ?? []) + QuickFilter.allCases.filter(quick.contains).map(\.rule)) }
         var allowed: Set<String>?
         switch section {
         case .active: allowed = Set(catalog.faces.filter { $0.kind.isLibrary && catalog.activePaths.contains($0.path) }.map(\.family))
+        case .favorites: allowed = Set(catalog.faces.filter { catalog.favorites.contains($0.psName) }.map(\.family))
+        case .installed: allowed = Set(catalog.faces.filter { $0.kind == .installed }.map(\.family))
+        case .folder(let p): allowed = Set(catalog.faces(inFolder: p).map(\.family))
         case .adobe: allowed = Set(catalog.faces.filter { $0.kind == .adobe }.map(\.family))
         case .set(let id): allowed = Set(catalog.keys(inSet: id).flatMap { catalog.faces(for: $0) }.map(\.family))
         case .tag(let id): allowed = Set(catalog.faces.filter { catalog.tags(of: $0).contains(id) }.map(\.family))
@@ -191,7 +250,8 @@ final class AppModel {
             let t = faces.reduce(into: Set<Int64>()) { $0.formUnion(catalog.tags(of: $1)) }
             return FamilyRow(name: name, styles: Set(faces.map(\.psName)).count, active: Set(faces.filter { catalog.activePaths.contains($0.path) }.map(\.psName)).count,
                              source: RootKind.allCases.filter { k in faces.contains { $0.kind == k } }.map(\.label).joined(separator: ", "),
-                             tags: catalog.tags.filter { t.contains($0.id) }.map(\.name).joined(separator: ", "))
+                             tags: catalog.tags.filter { t.contains($0.id) }.map(\.name).joined(separator: ", "),
+                             hearts: Set(faces.map(\.psName)).intersection(catalog.favorites).count)
         }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         let still = selection.intersection(rows.map(\.name))
         if still != selection { selection = still }
@@ -244,6 +304,23 @@ final class AppModel {
     func deactivate(_ keys: [FontKey]) { run { self.text(try await $0.deactivate(keys)) } }
     func activateSet(_ id: Int64, _ scope: ActivationScope) { attempt { m, c, ok in try await m.activateSet(id, scope: scope, conflicts: c, confirmed: ok) } }
     func deactivateSet(_ id: Int64) { run { self.text(try await $0.deactivateSet(id)) } }
+    func activateFolder(_ path: String, _ scope: ActivationScope) { attempt { m, c, ok in try await m.activateFolder(path, scope: scope, conflicts: c, confirmed: ok) } }
+    func deactivateFolder(_ path: String) { run { self.text(try await $0.deactivateFolder(path)) } }
+    /// Gilt der nächste Schalter nach oben, ist auch ein Unterordner an
+    func isFolderOn(_ path: String) -> Bool { FontManager.governing(path, folderSwitches).map { folderSwitches[$0] != .off } ?? false }
+    func isConnected(_ k: RootKind) -> Bool { roots.contains { $0.kind == k } }
+
+    /// Herz an allen genannten Schnitten; haben es schon alle, geht es weg
+    func toggleFavorite(_ names: [String]) {
+        let names = Set(names).sorted(), on = !catalog.favorites.isSuperset(of: names)
+        guard !names.isEmpty else { return }
+        run { try await $0.edit { try $0.setFavorite(names, on) }; return on ? "Zu den Favoriten" : "Aus den Favoriten genommen" }
+    }
+    func faceNames(_ families: Set<String>) -> [String] {
+        families.flatMap { catalog.faces(for: .family($0)) }.filter { !$0.format.isWebFont }.map(\.psName)
+    }
+    func reveal(_ path: String) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
+
     func prefer(_ path: String) { run { try await $0.prefer(file: path); return "Wird künftig bevorzugt" } }
     func undo() { run { "Zurückgenommen: " + (try await $0.undo().joined(separator: ", ")) } }
     func reset() {
@@ -279,7 +356,15 @@ final class AppModel {
     func refreshGoogleCatalog() { run { "\(try await $0.refreshGoogleCatalog().families.count) Familien im Google-Katalog" } }
 
     func openAdobeFonts(_ text: String = "") { NSWorkspace.shared.open(FontManager.adobeFontsPage(searching: text)) }
-    func addSystemFolders() { run { try await $0.addSystemFolders(); await self.sync(); return nil } }
+    func connect(_ kind: RootKind) {
+        run { m in
+            try await m.addSystemFolders([kind])
+            await self.refresh()
+            guard self.isConnected(kind) else { return kind == .adobe ? "Kein Adobe-Ordner gefunden. Ist die Creative Cloud installiert und mindestens eine Schrift aktiviert?" : "Kein Ordner gefunden" }
+            await self.sync()
+            return nil
+        }
+    }
     func pause(_ r: Root) { run { try await $0.setPaused(r.id!, !r.paused); return nil } }
     func removeFolder(_ r: Root) {
         question = Question(title: "Ordner aus der Bibliothek nehmen?", text: "\(r.path)\n\nDie Dateien bleiben unverändert liegen. Aktivierte Schriften daraus werden abgemeldet.",

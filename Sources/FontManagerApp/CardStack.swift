@@ -11,30 +11,51 @@ struct CardStack: View {
     @AppStorage("probetext") private var sample = ""
     @AppStorage("probegroesse") private var size = 34.0
     @State private var open: String?
+    @FocusState private var focused: Bool
+    @Environment(\.accessibilityReduceMotion) private var calm
+
+    /// Pfeiltasten gehen von Karte zu Karte
+    private func move(_ d: Int) -> KeyPress.Result {
+        guard !model.rows.isEmpty else { return .ignored }
+        let i = open.flatMap { o in model.rows.firstIndex { $0.name == o } }
+        let n = i.map { min(max($0 + d, 0), model.rows.count - 1) } ?? 0
+        model.selection = [model.rows[n].name]
+        return .handled
+    }
 
     var body: some View {
-        @Bindable var model = model
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                TextField("Probetext (leer: Name der Familie)", text: $sample).textFieldStyle(.roundedBorder).frame(maxWidth: 360)
-                Slider(value: $size, in: 18...72).frame(width: 140)
+                TextField("Probetext eingeben", text: $sample).textFieldStyle(.roundedBorder).frame(maxWidth: 320)
+                    .help("Steht auf allen Karten. Leer: Name der Familie")
+                Image(systemName: "textformat.size").accessibilityHidden(true)
+                Slider(value: $size, in: 18...72) { Text("Schriftgröße") }.labelsHidden().frame(width: 140)
                 Text("\(Int(size)) pt").monospacedDigit().foregroundStyle(.secondary)
                 Spacer()
-                Text("\(model.rows.count) Familien · \(model.rows.filter { $0.active > 0 }.count) aktiv").foregroundStyle(.secondary)
-            }.padding(.horizontal, 16).padding(.vertical, 10)
-            if !model.searchError.isEmpty { Text(model.searchError).foregroundStyle(.red).padding(4) }
+                Text("\(model.rows.count) \(model.rows.count == 1 ? "Familie" : "Familien") · \(model.rows.filter { $0.active > 0 }.count) aktiv").foregroundStyle(.secondary)
+            }.padding(.horizontal, 16).padding(.bottom, 10)
             ScrollViewReader { scroll in
                 ScrollView {
                     LazyVStack(spacing: -10) {
                         ForEach(Array(model.rows.enumerated()), id: \.element.id) { i, row in
                             Card(row: row, color: Palette.color(i), sample: sample, size: size, open: open == row.name) {
-                                withAnimation(.snappy(duration: 0.25)) { open = open == row.name ? nil : row.name }
+                                withAnimation(calm ? nil : .snappy(duration: 0.25)) { open = open == row.name ? nil : row.name }
                                 model.selection = open.map { [$0] } ?? []
+                                focused = true
                             }.id(row.name)
                         }
                     }.padding(.horizontal, 16).padding(.bottom, 24)
                 }
-                .onChange(of: open) { _, n in if let n { withAnimation { scroll.scrollTo(n, anchor: .top) } } }
+                .focusable().focused($focused).focusEffectDisabled()
+                .onKeyPress(.downArrow) { move(1) }
+                .onKeyPress(.upArrow) { move(-1) }
+                .onKeyPress(.escape) { model.selection = []; return .handled }
+                .onKeyPress(.space) {
+                    guard let r = model.rows.first(where: { $0.name == open }) else { return .ignored }
+                    if r.active > 0 { model.deactivate([.family(r.name)]) } else { model.activate([.family(r.name)], .session) }
+                    return .handled
+                }
+                .onChange(of: open) { _, n in if let n { withAnimation(calm ? nil : .default) { scroll.scrollTo(n, anchor: .top) } } }
             }
         }
         .background(Color(white: 0.09))
@@ -88,27 +109,37 @@ struct Card: View {
                     .padding(.horizontal, 34).padding(.top, 7).padding(.bottom, 5)
                     .background(TabShape().fill(color.0))
                     .contentShape(Rectangle()).onTapGesture(perform: toggleOpen)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(row.name), \(row.styles) \(row.styles == 1 ? "Schnitt" : "Schnitte"), \(row.active) aktiv")
+                    .accessibilityHint(open ? "Klappt die Karte zu" : "Klappt die Karte auf")
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction(.default, toggleOpen)
                 Spacer(minLength: 0)
             }
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .center, spacing: 14) {
-                    Specimen(face: Specimen.regular(faces), text: sample.isEmpty ? row.name : sample, size: size, ink: ink)
+                    Specimen(face: Specimen.regular(faces), text: sample.isEmpty ? row.name : sample, size: size, ink: ink).accessibilityHidden(true)
                     Spacer(minLength: 8)
                     VStack(alignment: .trailing, spacing: 2) {
-                        Text("\(row.styles) \(row.styles == 1 ? "Schnitt" : "Schnitte") · \(row.source)").font(.system(size: 11, design: .monospaced))
-                        if !row.tags.isEmpty { Text(row.tags).font(.system(size: 11, design: .monospaced)).lineLimit(1) }
-                    }.foregroundStyle(ink.opacity(0.75))
-                    Switch(on: row.active > 0, partial: row.active > 0 && row.active < row.styles, ink: ink) { on in
+                        Text("\(row.styles) \(row.styles == 1 ? "Schnitt" : "Schnitte") · \(row.source)").font(.system(size: 12, design: .monospaced))
+                        if !row.tags.isEmpty { Text(row.tags).font(.system(size: 12, design: .monospaced)).lineLimit(1) }
+                    }.foregroundStyle(ink.opacity(0.9))
+                    HeartButton(names: faces.map(\.psName), what: row.name, ink: ink, size: 20)
+                    Switch(label: row.name, on: row.active > 0, partial: row.active > 0 && row.active < row.styles, ink: ink) { on in
                         on ? model.activate([.family(row.name)], .session) : model.deactivate([.family(row.name)])
                     }.help("Temporär aktivieren, bis zum Abmelden. Rechtsklick: dauerhaft")
+                    Image(systemName: "chevron.down").rotationEffect(.degrees(open ? 180 : 0)).foregroundStyle(ink.opacity(0.9)).accessibilityHidden(true)
                 }
                 .contentShape(Rectangle()).onTapGesture(perform: toggleOpen)
                 if open {
                     Rectangle().fill(ink.opacity(0.25)).frame(height: 1)
-                    ForEach(faces) { f in FaceLine(face: f, ink: ink) }
+                    let names = Dictionary(grouping: faces, by: \.psName)
+                    ForEach(faces) { f in FaceLine(face: f, ink: ink, folder: (names[f.psName]?.count ?? 1) > 1) }
+                    TagChips(family: row.name, ink: ink)
                     HStack {
-                        Button("Vorschau und Glyphen …") { details = true }
-                        Menu("Zu Set") {
+                        Button("Vorschau und Glyphen …", systemImage: "character.magnify") { details = true }
+                        Menu("Zu Set", systemImage: "rectangle.stack.badge.plus") {
+                            if !model.catalog.sets.contains(where: { !$0.isSmart }) { Text("Noch kein Set. Links unter „Sets“ anlegen.") }
                             ForEach(model.catalog.sets.filter { !$0.isSmart }) { s in
                                 Button(s.name) { let k = [FontKey.family(row.name)]; model.edit { try $0.add(k, toSet: s.id) } }
                             }
@@ -127,6 +158,9 @@ struct Card: View {
             Button("Temporär aktivieren") { model.activate([.family(row.name)], .session) }
             Button("Dauerhaft aktivieren") { model.activate([.family(row.name)], .persistent) }
             Button("Deaktivieren") { model.deactivate([.family(row.name)]) }
+            Divider()
+            Button("Favorit an oder aus") { model.toggleFavorite(faces.map(\.psName)) }
+            if let f = faces.first { Button("Im Finder zeigen") { model.reveal(f.path) } }
         }
         .sheet(isPresented: $details) { DetailSheet(family: row.name) }
     }
@@ -171,16 +205,20 @@ struct FaceLine: View {
     @Environment(AppModel.self) private var model
     let face: CatalogFace
     let ink: Color
+    /// Denselben Schnitt gibt es mehrfach: dann den Ordner dazuschreiben
+    var folder = false
     @State private var state = FontState.off
 
     var body: some View {
         HStack(spacing: 12) {
             Specimen(face: face, text: face.style, size: 22, ink: ink).frame(minWidth: 200, alignment: .leading)
-            Text("\(face.version.description) · \(face.format.rawValue) · \(face.kind.label)")
-                .font(.system(size: 11, design: .monospaced)).foregroundStyle(ink.opacity(0.7))
+            Text("\(face.version.description) · \(face.format.rawValue) · \(face.kind.label)" + (folder ? " · " + ((face.path as NSString).deletingLastPathComponent as NSString).lastPathComponent : ""))
+                .lineLimit(1).truncationMode(.middle)
+                .font(.system(size: 12, design: .monospaced)).foregroundStyle(ink.opacity(0.9))
             Spacer()
-            Text(label).font(.system(size: 11, design: .monospaced)).foregroundStyle(ink.opacity(0.8))
-            Switch(on: state != .off && state != .disabled, partial: false, ink: ink, small: true) { on in
+            Text(label).font(.system(size: 12, design: .monospaced)).foregroundStyle(ink.opacity(0.9))
+            HeartButton(names: [face.psName], what: face.fullName, ink: ink, size: 16)
+            Switch(label: face.fullName, on: state != .off && state != .disabled, partial: false, ink: ink, small: true) { on in
                 on ? model.activate([.face(face.psName)], .session) : model.deactivate([.face(face.psName)])
             }
         }
@@ -201,23 +239,67 @@ struct FaceLine: View {
 
 /// Großer Schalter in der Farbe der Karte. Halb gefüllt, wenn nur ein Teil der Familie aktiv ist.
 struct Switch: View {
+    /// Wofür der Schalter steht, für VoiceOver
+    let label: String
     let on: Bool
     let partial: Bool
     let ink: Color
     var small = false
-    let change: (Bool) -> Void
+    let change: @MainActor (Bool) -> Void
 
     var body: some View {
         let w: CGFloat = small ? 34 : 46, h: CGFloat = small ? 18 : 24
         Button { change(!on) } label: {
             ZStack(alignment: on ? .trailing : .leading) {
-                Capsule().fill(on ? ink : Color.clear).overlay(Capsule().stroke(ink.opacity(on ? 1 : 0.45), lineWidth: 1.5))
-                Circle().fill(on ? (ink == .white ? Color.black : Color.white) : ink.opacity(0.45)).padding(on ? 3 : 4)
+                Capsule().fill(on ? ink : Color.clear).overlay(Capsule().strokeBorder(ink.opacity(on ? 1 : 0.85), lineWidth: 1.5))
+                Circle().fill(on ? (ink == .white ? Color.black : Color.white) : ink.opacity(0.85)).padding(on ? 3 : 4)
                     .overlay { if partial { Circle().fill(ink.opacity(0.5)).padding(7) } }
-            }.frame(width: w, height: h)
+            }.frame(width: w, height: h).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(on ? "Aktiv" : "Aus")
+        .accessibilityRepresentation {
+            Toggle(partial ? "\(label), teilweise aktiv" : "\(label) aktiv", isOn: Binding(get: { on }, set: { v in change(v) }))
+        }
+    }
+}
+
+/// Herz für einen Schnitt oder eine ganze Familie. Blass gefüllt, wenn nur ein Teil der Familie Favorit ist.
+struct HeartButton: View {
+    @Environment(AppModel.self) private var model
+    let names: [String]
+    let what: String
+    var ink = Color.primary
+    var size = 16.0
+    var body: some View {
+        let n = Set(names), have = n.intersection(model.catalog.favorites).count, all = have == n.count && have > 0
+        Button { model.toggleFavorite(names) } label: {
+            Image(systemName: have > 0 ? "heart.fill" : "heart").font(.system(size: size)).foregroundStyle(ink.opacity(have > 0 && !all ? 0.55 : 1))
+                .frame(width: size + 10, height: size + 10).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(all ? "Aus den Favoriten nehmen" : have > 0 ? "\(have) von \(n.count) Schnitten sind Favoriten. Klick nimmt alle dazu" : "Zu den Favoriten")
+        .accessibilityLabel("Favorit: \(what)")
+        .accessibilityValue(all ? "ja" : have > 0 ? "\(have) von \(n.count) Schnitten" : "nein")
+    }
+}
+
+/// Tags der Familie, jeweils mit Knopf zum Entfernen
+struct TagChips: View {
+    @Environment(AppModel.self) private var model
+    let family: String, ink: Color
+    var body: some View {
+        let ids = model.catalog.assignments[.family(family)] ?? []
+        let tags = model.catalog.tags.filter { ids.contains($0.id) }
+        if !tags.isEmpty {
+            HStack(spacing: 6) {
+                ForEach(tags) { t in
+                    Button { let k = [FontKey.family(family)]; model.edit { try $0.untag(k, t.name) } } label: {
+                        Label(t.name, systemImage: "xmark").labelStyle(.titleAndIcon).font(.system(size: 12)).foregroundStyle(ink)
+                            .padding(.horizontal, 10).padding(.vertical, 4).overlay(Capsule().stroke(ink.opacity(0.85)))
+                    }.buttonStyle(.plain).help("Tag „\(t.name)“ entfernen").accessibilityLabel("Tag \(t.name) entfernen")
+                }
+            }
+        }
     }
 }
 
@@ -227,7 +309,7 @@ struct TagField: View {
     @State private var tag = ""
     var body: some View {
         HStack(spacing: 4) {
-            TextField("Tag", text: $tag).textFieldStyle(.roundedBorder).frame(width: 120)
+            TextField("Neuer Tag", text: $tag).textFieldStyle(.roundedBorder).frame(width: 120)
                 .onSubmit { add() }
             Button("Taggen", action: add).disabled(tag.isEmpty)
         }

@@ -19,6 +19,7 @@ struct FontManagerMain: App {
                 Button("Temporär aktivieren") { model.activate(model.selectedKeys, .session) }.keyboardShortcut("e").disabled(none)
                 Button("Dauerhaft aktivieren") { model.activate(model.selectedKeys, .persistent) }.keyboardShortcut("e", modifiers: [.command, .shift]).disabled(none)
                 Button("Deaktivieren") { model.deactivate(model.selectedKeys) }.keyboardShortcut("d").disabled(none)
+                Button("Favorit an oder aus") { model.toggleFavorite(model.faceNames(model.selection)) }.keyboardShortcut("l").disabled(none)
                 Divider()
                 Menu("Zu Set hinzufügen") {
                     ForEach(model.catalog.sets.filter { !$0.isSmart }) { s in
@@ -33,6 +34,17 @@ struct FontManagerMain: App {
                     Button("Deaktivieren") { model.deactivateSet(id) }
                     Button("Gewählte Schriften herausnehmen") { let k = model.selectedKeys; model.edit { try $0.remove(k, fromSet: id) } }.disabled(model.selection.isEmpty)
                 } else { Text("Kein Set gewählt") }
+            }
+            CommandMenu("Ordner") {
+                Button("Ordner hinzufügen …") { model.addFolder(.own) }.keyboardShortcut("o")
+                Button("Neu einlesen") { Task { await model.sync() } }.keyboardShortcut("r").disabled(model.busy)
+                Divider()
+                if case .folder(let p) = model.section {
+                    Button("Ordner temporär einschalten") { model.activateFolder(p, .session) }
+                    Button("Ordner dauerhaft einschalten") { model.activateFolder(p, .persistent) }
+                    Button("Ordner ausschalten") { model.deactivateFolder(p) }.disabled(!model.isFolderOn(p))
+                    Button("Im Finder zeigen") { model.reveal(p) }
+                } else { Text("Kein Ordner gewählt") }
             }
         }
         MenuBarExtra("Font-Manager", systemImage: "textformat") { MenuContent().environment(model) }

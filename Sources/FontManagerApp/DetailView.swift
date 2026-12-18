@@ -42,10 +42,12 @@ struct FaceRow: View {
             Text("\(face.version.description) · \(face.format.rawValue) · \(face.kind.label)").foregroundStyle(.secondary)
             Spacer()
             Text(label).foregroundStyle(.secondary)
+            HeartButton(names: [face.psName], what: face.fullName, size: 13)
         }
         .help(face.path)
         .task(id: model.catalog.activePaths) { if let m = model.manager { state = await m.state(of: face) } }
         .contextMenu {
+            Button("Favorit an oder aus") { model.toggleFavorite([face.psName]) }
             Button("Schnitt temporär aktivieren") { model.activate([.face(face.psName)], .session) }
             Button("Schnitt dauerhaft aktivieren") { model.activate([.face(face.psName)], .persistent) }
             Button("Schnitt deaktivieren") { model.deactivate([.face(face.psName)]) }
