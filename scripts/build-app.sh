@@ -14,6 +14,8 @@ rm -f "$APP/Contents/MacOS/Font-Manager" "$APP/Contents/MacOS/fontctl" "$APP/Con
 cp "$BIN/FontManagerApp" "$APP/Contents/MacOS/Font-Manager"
 cp "$BIN/fontctl" "$APP/Contents/MacOS/fontctl"
 cp "$BIN/fontmanager-mcp" "$APP/Contents/MacOS/fontmanager-mcp"
+# Debug-Angaben enthalten Build-Pfade des Rechners; für die Weitergabe entfernen
+strip -S "$APP/Contents/MacOS/Font-Manager" "$APP/Contents/MacOS/fontctl" "$APP/Contents/MacOS/fontmanager-mcp"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 cat > "$APP/Contents/Info.plist" <<P
 <?xml version="1.0" encoding="UTF-8"?>
