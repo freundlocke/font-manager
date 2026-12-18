@@ -14,6 +14,7 @@ rm -f "$APP/Contents/MacOS/Font-Manager" "$APP/Contents/MacOS/fontctl" "$APP/Con
 cp "$BIN/FontManagerApp" "$APP/Contents/MacOS/Font-Manager"
 cp "$BIN/fontctl" "$APP/Contents/MacOS/fontctl"
 cp "$BIN/fontmanager-mcp" "$APP/Contents/MacOS/fontmanager-mcp"
+cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 cat > "$APP/Contents/Info.plist" <<P
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -21,6 +22,7 @@ cat > "$APP/Contents/Info.plist" <<P
 <key>CFBundleIdentifier</key><string>io.github.freundlocke.fontmanager</string>
 <key>CFBundleName</key><string>Font-Manager</string>
 <key>CFBundleExecutable</key><string>Font-Manager</string>
+<key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$VERSION</string>
 <key>CFBundleVersion</key><string>$VERSION</string>

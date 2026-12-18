@@ -84,10 +84,10 @@ extension FontStore {
                 }
                 if x.status == .broken { report.broken += 1 }
                 try db.execute(sql: "DELETE FROM face WHERE fileId=?", arguments: [id])
-                let insert = try db.cachedStatement(sql: "INSERT INTO face(fileId, idx, psName, family, style, fullName, version, weight, italic, mono, glyphs, axes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
+                let insert = try db.cachedStatement(sql: "INSERT INTO face(fileId, idx, psName, family, style, fullName, version, weight, italic, mono, glyphs, axes, foundry) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)")
                 for a in x.faces {
                     try insert.execute(arguments: [id, a.index, a.postScriptName, a.family, a.style, a.fullName, a.version, a.weightClass,
-                                                   a.isItalic, a.isMonospaced, a.glyphCount, a.axes.joined(separator: " ")])
+                                                   a.isItalic, a.isMonospaced, a.glyphCount, a.axes.joined(separator: " "), a.foundry])
                 }
             }
             for g in gone where g.status != .missing {

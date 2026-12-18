@@ -30,9 +30,20 @@ public enum FaceReader {
                 isItalic: traits.contains(.traitItalic),
                 isMonospaced: traits.contains(.traitMonoSpace),
                 glyphCount: CTFontGetGlyphCount(font),
-                axes: tables.axisTags
+                axes: tables.axisTags,
+                foundry: Self.foundry(of: font)
             )
         }
+    }
+
+    /// Hersteller oder Designer aus den Namen der Schrift, bereinigt.
+    public static func foundry(of font: CTFont) -> String {
+        for key in [kCTFontManufacturerNameKey, kCTFontDesignerNameKey] {
+            if let s = (CTFontCopyName(font, key) as String?)?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty {
+                return s
+            }
+        }
+        return ""
     }
 }
 

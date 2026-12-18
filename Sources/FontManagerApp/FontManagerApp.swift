@@ -9,19 +9,39 @@ struct FontManagerMain: App {
         Window("Font-Manager", id: "main") {
             ContentView().environment(model).frame(minWidth: 1180, minHeight: 680)
         }
+        .windowStyle(.hiddenTitleBar)
+        .windowBackgroundDragBehavior(.disabled)
         .defaultSize(width: 1280, height: 800)
         .commands {
             CommandGroup(replacing: .undoRedo) {
                 Button("Letzte Änderung zurücknehmen") { model.undo() }.keyboardShortcut("z", modifiers: [.command, .option])
             }
+            CommandGroup(before: .toolbar) {
+                Button("Liste") { model.view = .compact }.keyboardShortcut("1")
+                Button("Stöbern") { model.view = .browse }.keyboardShortcut("2")
+                Divider()
+                Button(model.sidebar ? "Seitenleiste ausblenden" : "Seitenleiste einblenden") { withAnimation(.snappy(duration: 0.25)) { model.sidebar.toggle() } }.keyboardShortcut("s", modifiers: [.command, .control])
+                Button("Suchen") { model.searchCall += 1 }.keyboardShortcut("f")
+                Button(model.filtersOpen ? "Filter einklappen" : "Filter ausklappen") { withAnimation(.snappy(duration: 0.25)) { model.filtersOpen.toggle() } }.keyboardShortcut("f", modifiers: [.command, .shift])
+                Menu("Farbe") {
+                    ForEach(ColorMode.allCases, id: \.self) { m in Toggle(m.title, isOn: Binding(get: { model.colorMode == m }, set: { if $0 { model.colorMode = m } })) }
+                    Divider()
+                    Button(model.colorMode == .none ? "Farbe einschalten" : "Farbe ausschalten") { model.colorMode = model.colorMode == .none ? model.lastColor : .none }.keyboardShortcut("c", modifiers: [.command, .shift])
+                }
+                Button("Groß ansehen") { if let f = model.selection.first { model.open(f) } }.keyboardShortcut(.return, modifiers: .command).disabled(model.selection.count != 1)
+                Divider()
+                Button("Vergrößern") { model.zoomCall += 1 }.keyboardShortcut("+").disabled(model.view != .browse)
+                Button("Verkleinern") { model.zoomCall -= 1 }.keyboardShortcut("-").disabled(model.view != .browse)
+                Divider()
+            }
             CommandMenu("Schrift") {
                 let none = model.selection.isEmpty
-                Button("Temporär aktivieren") { model.activate(model.selectedKeys, .session) }.keyboardShortcut("e").disabled(none)
+                Button("Bis zum Abmelden aktivieren") { model.activate(model.selectedKeys, .session) }.keyboardShortcut("e").disabled(none)
                 Button("Dauerhaft aktivieren") { model.activate(model.selectedKeys, .persistent) }.keyboardShortcut("e", modifiers: [.command, .shift]).disabled(none)
                 Button("Deaktivieren") { model.deactivate(model.selectedKeys) }.keyboardShortcut("d").disabled(none)
                 Button("Favorit an oder aus") { model.toggleFavorite(model.faceNames(model.selection)) }.keyboardShortcut("l").disabled(none)
                 Divider()
-                Menu("Zu Set hinzufügen") {
+                Menu("Zum Set hinzufügen") {
                     ForEach(model.catalog.sets.filter { !$0.isSmart }) { s in
                         Button(s.name) { let k = model.selectedKeys; model.edit { try $0.add(k, toSet: s.id) } }
                     }
@@ -29,7 +49,7 @@ struct FontManagerMain: App {
             }
             CommandMenu("Set") {
                 if case .set(let id) = model.section {
-                    Button("Temporär aktivieren") { model.activateSet(id, .session) }
+                    Button("Bis zum Abmelden aktivieren") { model.activateSet(id, .session) }
                     Button("Dauerhaft aktivieren") { model.activateSet(id, .persistent) }
                     Button("Deaktivieren") { model.deactivateSet(id) }
                     Button("Gewählte Schriften herausnehmen") { let k = model.selectedKeys; model.edit { try $0.remove(k, fromSet: id) } }.disabled(model.selection.isEmpty)
@@ -40,14 +60,15 @@ struct FontManagerMain: App {
                 Button("Neu einlesen") { Task { await model.sync() } }.keyboardShortcut("r").disabled(model.busy)
                 Divider()
                 if case .folder(let p) = model.section {
-                    Button("Ordner temporär einschalten") { model.activateFolder(p, .session) }
-                    Button("Ordner dauerhaft einschalten") { model.activateFolder(p, .persistent) }
-                    Button("Ordner ausschalten") { model.deactivateFolder(p) }.disabled(!model.isFolderOn(p))
+                    Button("Ordner bis zum Abmelden aktivieren") { model.activateFolder(p, .session) }
+                    Button("Ordner dauerhaft aktivieren") { model.activateFolder(p, .persistent) }
+                    Button("Ordner deaktivieren") { model.deactivateFolder(p) }.disabled(!model.isFolderOn(p))
                     Button("Im Finder zeigen") { model.reveal(p) }
                 } else { Text("Kein Ordner gewählt") }
             }
         }
-        MenuBarExtra("Font-Manager", systemImage: "textformat") { MenuContent().environment(model) }
+        // Testläufe bekommen kein zweites Symbol neben dem der laufenden App
+        MenuBarExtra("Font-Manager", systemImage: "textformat", isInserted: .constant(ProcessInfo.processInfo.environment["FONTMANAGER_PROBELAUF"] == nil)) { MenuContent().environment(model) }
         Settings { SettingsView().environment(model) }
     }
 }

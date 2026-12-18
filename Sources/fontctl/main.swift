@@ -13,9 +13,11 @@ fontctl – alle Funktionen des Fontmanagers auf der Kommandozeile
 
 Bibliothek   ordner | ordner-dazu <pfad> [own|google] | ordner-weg <nr> | pause <nr> an|aus | systemordner
              sync | beobachten | probleme | status | adobe (Abgleich mit der Systemliste) | adobe-seite [suchtext] (öffnet Adobe Fonts)
-Google       google-katalog (lädt den Katalog neu) | google [suchtext] | google-laden <familie> [--statisch] [--an] [--dauerhaft]
+Google       google-schluessel (fragt den Schlüssel ab, prüft und sichert ihn) | google-katalog (lädt den Katalog neu) | google [suchtext] | google-laden <familie> [--statisch] [--an] [--dauerhaft]
 Suche        suche <filter>          z. B.  suche 'tag:"Kunde A" UND tag:elegant, NICHT tag:trial'
              Felder: tag familie format achse ordner set quelle gewicht:300-500 ist:variabel|aktiv|kursiv|mono|favorit
+             form:serif|slab|sans|script|unclear merkmal:schmal|breit|kontrastreich|… funktion:smcp schnitte:8-99
+Formen       messen (misst neue Schnitte) | formen [filter] (Form und Messwerte je Familie)
 Aktivieren   an <filter> [--dauerhaft] [--ersetzen|--auslassen] [--ja]      aus <filter>
              datei-an <pfad> [--dauerhaft] [--ersetzen]    bevorzugen <pfad>    notausgang
 Tags         tags | tag <name> <filter> [--gruppe g] | tag-weg <name> <filter> | tag-name <alt> <neu> | tag-loeschen <name>
@@ -135,6 +137,10 @@ do {
         for p in a.notListed { print(off.contains(p) ? "von der App ausgeschaltet" : "anderswo ausgeschaltet", catalog.faces.first { $0.path == p }?.fullName ?? "?", p, separator: "\t") }
         for p in a.unknown { print("nicht eingelesen", p, separator: "\t") }
     case "adobe-seite": NSWorkspace.shared.open(FontManager.adobeFontsPage(searching: args.joined(separator: " ")))
+    case "google-schluessel":
+        // getpass zeigt die Eingabe nicht an, und im Verlauf der Shell steht sie so auch nicht
+        guard let c = getpass("API-Schlüssel von Google: ") else { fail("Kein Schlüssel") }
+        print("Gesichert. \(try await m.connectGoogle(key: String(cString: c)).families.count) Familien im Katalog")
     case "google-katalog":
         let c = try await m.refreshGoogleCatalog()
         print("\(c.families.count) Familien im Katalog, davon \(c.families.filter { !($0.axes ?? []).isEmpty }.count) variabel")
@@ -231,6 +237,13 @@ do {
         guard trash else { print("Nichts entfernt. Zum Ausführen --papierkorb anhängen."); break }
         let r = try await m.remove(plan.confirm())
         print("\(r.trashed.count) im Papierkorb, \(r.errors.count) Fehler"); r.errors.forEach { print("   \($0.key): \($0.value)") }
+    case "messen": print("\(try await m.measureForms { p in print("\r\(p.done) von \(p.total)", terminator: ""); fflush(stdout) }) Schnitte gemessen")
+    case "formen":
+        let c = await m.catalog
+        for f in c.families(try await m.parse(args.joined(separator: " "))) {
+            guard let x = c.forms[f.name] else { print(f.name, "noch nicht gemessen", separator: "\t"); continue }
+            print(f.name, x.form.label, x.traits.map(\.label).joined(separator: ", "), x.metrics.map { String(format: "Kontrast %.2f  Breite %.2f  x-Höhe %.2f  Strich %.3f", $0.contrast, $0.width, $0.xHeight, $0.stem) } ?? "nicht messbar: \(x.note ?? "")", separator: "\t")
+        }
     case "glyphen":
         let g = FontHandle.search(args.dropFirst().joined(separator: " "), in: font(arg(0, "Schnitt")).glyphs())
         for x in g { print(x.id, x.character ?? "–", x.unicodeText ?? "ohne Unicode", x.name, separator: "\t") }

@@ -1,3 +1,4 @@
+import FontAnalysis
 import FontLibrary
 import Foundation
 
@@ -20,6 +21,13 @@ public indirect enum Rule: Codable, Hashable, Sendable {
     case monospaced
     case favorite
     case weight(Int, Int)
+    /// Gemessene Form der Familie
+    case form(FontForm)
+    case trait(FontTrait)
+    /// OpenType-Funktion, zum Beispiel smcp
+    case feature(String)
+    /// Anzahl der Schnitte von bis
+    case styles(Int, Int)
 
     /// Sets, auf die sich die Regel bezieht. Damit lassen sich Kreise verhindern.
     public var referencedSets: Set<Int64> {
@@ -35,7 +43,8 @@ public indirect enum Rule: Codable, Hashable, Sendable {
 public struct RuleSyntaxError: LocalizedError { public let errorDescription: String? }
 
 /// Liest Filter in Textform, zum Beispiel: `tag:"Kunde A" UND tag:elegant, NICHT tag:trial`
-/// Felder: tag, familie, format, achse, ordner, set, quelle, gewicht (300-500), ist (variabel, aktiv, kursiv, mono, favorit)
+/// Felder: tag, familie, format, achse, ordner, set, quelle, gewicht (300-500), ist (variabel, aktiv, kursiv, mono, favorit),
+/// form (serif, slab, sans, script, unclear), merkmal (schmal, breit, kontrastreich …), funktion (smcp), schnitte (8-99)
 /// Verknüpfung: UND (auch Leerzeichen oder Komma), ODER, NICHT (auch -), Klammern
 public struct RuleParser {
     private enum Token: Equatable { case word(String), open, close, and, or, not }
@@ -133,6 +142,17 @@ public struct RuleParser {
             let n = value.split(separator: "-").compactMap { Int($0) }
             guard let a = n.first else { throw RuleSyntaxError(errorDescription: "Gewicht als Zahl oder Bereich angeben, zum Beispiel 300-500") }
             return .weight(a, n.count > 1 ? n[1] : a)
+        case "form":
+            guard let f = FontForm(rawValue: value.lowercased()) else { throw RuleSyntaxError(errorDescription: "Unbekannte Form: \(value) (\(FontForm.allCases.map(\.rawValue).joined(separator: ", ")))") }
+            return .form(f)
+        case "merkmal":
+            guard let t = FontTrait(rawValue: value.lowercased()) else { throw RuleSyntaxError(errorDescription: "Unbekanntes Merkmal: \(value) (\(FontTrait.allCases.map(\.rawValue).joined(separator: ", ")))") }
+            return .trait(t)
+        case "funktion", "feature": return .feature(value.lowercased())
+        case "schnitte":
+            let n = value.split(separator: "-").compactMap { Int($0) }
+            guard let a = n.first else { throw RuleSyntaxError(errorDescription: "Schnitte als Zahl oder Bereich angeben, zum Beispiel 8-99") }
+            return .styles(a, n.count > 1 ? n[1] : a)
         case "ist", "is":
             switch value.lowercased() {
             case "variabel", "variable": return .variable

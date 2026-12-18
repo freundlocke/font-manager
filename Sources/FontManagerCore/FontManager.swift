@@ -27,6 +27,7 @@ public actor FontManager {
     private var watcher: FolderWatcher?
     private var syncing = false
     private var syncAgain = false
+    var measuring = false
     private var onChange: (@Sendable () -> Void)?
 
     public static var defaultDatabasePath: String {

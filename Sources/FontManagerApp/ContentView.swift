@@ -4,42 +4,48 @@ import SwiftUI
 
 struct ContentView: View {
     @Environment(AppModel.self) private var model
-    @AppStorage("karten") private var cards = true
+    @AppStorage("seitenleistenbreite") private var width = 250.0
+    private var isLibrary: Bool {
+        switch model.section { case .duplicates, .related, .problems, .folders, .history, .google, .sets: false; default: true }
+    }
     var body: some View {
         @Bindable var model = model
-        NavigationSplitView {
-            Sidebar().navigationSplitViewColumnWidth(min: 300, ideal: 320, max: 520)
-        } detail: {
-            VStack(spacing: 0) {
-                Group {
+        let inset = model.sidebar ? width : 0
+        // Beim Stöbern füllen die Kacheln das ganze Fenster; Seitenleiste, Kopf und Schriftübersicht liegen darüber
+        let bleed = isLibrary && model.view == .browse && !model.rows.isEmpty
+        let detail = isLibrary && model.selection.count == 1 ? model.selection.first : nil
+        ZStack(alignment: .topLeading) {
+            if bleed { BrowseView(insets: EdgeInsets(top: LibraryHead.bleedHeight, leading: inset, bottom: 0, trailing: detail == nil ? 0 : DetailView.width)).blur(radius: model.deep ? 12 : 0) }
+            HStack(spacing: 0) {
+                if model.sidebar { Color.clear.frame(width: width).allowsHitTesting(false) }
+                VStack(spacing: 0) {
                     switch model.section {
-                    case .duplicates: DuplicatesView()
-                    case .related: RelatedView()
-                    case .problems: ProblemsView()
-                    case .folders: FoldersView()
-                    case .history: HistoryView()
-                    case .google: GoogleView()
-                    default: LibraryView(cards: cards)
+                    case .duplicates: TopBar(); DuplicatesView()
+                    case .related: TopBar(); RelatedView()
+                    case .problems: TopBar(); ProblemsView()
+                    case .folders: TopBar(); FoldersView()
+                    case .history: TopBar(); HistoryView()
+                    case .google: TopBar(); GoogleView()
+                    case .sets: TopBar(); SetsView()
+                    default: LibraryView(bleed: bleed)
                     }
-                }.frame(minWidth: 640, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
-                HStack {
-                    if model.busy { ProgressView().controlSize(.small) }
-                    Text(model.message).lineLimit(2).textSelection(.enabled).accessibilityLabel("Meldung: \(model.message)")
-                    Spacer()
-                }.padding(6).background(.bar)
-            }
+                }
+                .frame(minWidth: 560, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                .background { if !bleed { UI.page } }
+                .overlay(alignment: .bottomTrailing) { StatusBar().padding(14).padding(.bottom, isLibrary || model.section == .sets ? 0 : 48) }
+                // Feste Breite statt HSplitView: Der geriet mit diesem Inhalt in eine Layout-Schleife und stürzte ab
+                if let detail { DetailView(family: detail).frame(width: DetailView.width).transition(.move(edge: .trailing)) }
+            }.blur(radius: model.deep ? 12 : 0)
+            if let s = model.stage { StageView(stage: s, inset: inset).id(s.family) }
+            if model.sidebar { SidebarPanel(width: $width, over: bleed || model.stage != nil).transition(.move(edge: .leading)) }
         }
-        .toolbar {
-            ToolbarItem {
-                Picker("Ansicht", selection: $cards) {
-                    Label("Karten", systemImage: "rectangle.stack").tag(true)
-                    Label("Liste", systemImage: "list.bullet").tag(false)
-                }.pickerStyle(.segmented).help("Karten: zum Arbeiten. Liste: mehrere Familien auf einmal wählen")
-            }
-        }
-        .preferredColorScheme(.dark)
-        .onChange(of: model.message) { _, m in if !m.isEmpty, !m.hasPrefix("Lese ") { AccessibilityNotification.Announcement(m).post() } }
-        .searchable(text: $model.search, prompt: "Schrift suchen")
+        .animation(.snappy(duration: 0.25), value: detail != nil)
+        .background(WindowSetup())
+        .ignoresSafeArea(.container, edges: .top)
+        .coordinateSpace(.named("fenster"))
+        .tint(UI.active)
+        .sheet(item: $model.picking) { FontPicker(set: $0) }
+        .onChange(of: model.message) { _, m in if !m.isEmpty, !m.hasPrefix("Lese "), !m.hasPrefix("Messe ") { AccessibilityNotification.Announcement(m).post() } }
         .alert(model.question?.title ?? "", isPresented: Binding(get: { model.question != nil }, set: { if !$0 { model.question = nil } }), presenting: model.question) { q in
             ForEach(Array(q.choices.enumerated()), id: \.offset) { _, c in Button(c.label, role: c.destructive ? .destructive : nil) { c.run() } }
             Button("Abbrechen", role: .cancel) {}
@@ -47,216 +53,142 @@ struct ContentView: View {
     }
 }
 
-struct Sidebar: View {
+/// Oberste Zeile im Hauptbereich: Ansicht links, Suche rechts
+struct TopBar: View {
     @Environment(AppModel.self) private var model
-    @State private var name = ""
-    @State private var creating = false
-    @State private var renaming: FontSet?
-    @State private var renamingTag: Tag?
-
-    private func tree(_ p: Int64?, _ depth: Int = 0) -> [(FontSet, Int)] {
-        model.catalog.sets.filter { $0.parentId == p }.sorted { $0.position < $1.position }.flatMap { [($0, depth)] + tree($0.id, depth + 1) }
-    }
-
-    private var visibleFolders: [(FolderNode, Int)] {
-        func list(_ n: FolderNode, _ depth: Int) -> [(FolderNode, Int)] {
-            [(n, depth)] + (model.expandedFolders.contains(n.path) ? n.children.flatMap { list($0, depth + 1) } : [])
-        }
-        return model.folderTree.flatMap { list($0, 0) }
-    }
-
-    private func expand(_ on: Bool) -> KeyPress.Result {
-        guard case .folder(let p) = model.section else { return .ignored }
-        if on { model.expandedFolders.insert(p) } else { model.expandedFolders.remove(p) }
-        return .handled
-    }
-
+    var library = false
+    /// Beim Stöbern steht der Name des Bereichs hier statt als große Überschrift
+    var title: String?
+    static let height: CGFloat = 52
     var body: some View {
         @Bindable var model = model
-        List(selection: $model.section) {
-            SwiftUI.Section("Bibliothek") {
-                Label("Alle Schriften", systemImage: "square.stack").tag(Section.all)
-                Label("Aktiv", systemImage: "power").tag(Section.active)
-                Label("Favoriten", systemImage: "heart").badge(model.catalog.favorites.count).tag(Section.favorites)
-                Label("Adobe Fonts", systemImage: "cloud").tag(Section.adobe)
-                if model.isConnected(.installed) { Label("Installiert", systemImage: "desktopcomputer").tag(Section.installed) }
-                Label("Google-Katalog", systemImage: "globe").tag(Section.google)
+        HStack(spacing: 8) {
+            if !model.sidebar { SidebarToggle().padding(.leading, 66) }
+            if library {
+                Segments(label: "Ansicht", options: [(ViewMode.compact, "Liste (⌘1)", "list.bullet"), (.browse, "Stöbern (⌘2)", "square.grid.3x3.fill")],
+                         value: model.view, quiet: true) { model.view = $0 }.frame(width: 94)
             }
-            SwiftUI.Section("Ordner") {
-                ForEach(visibleFolders, id: \.0.path) { n, depth in FolderRow(node: n, depth: depth).tag(Section.folder(n.path)) }
-                Button("Ordner hinzufügen …", systemImage: "plus") { model.addFolder(.own) }.buttonStyle(.plain)
-                Label("Ordner verwalten", systemImage: "folder.badge.gearshape").tag(Section.folders)
-            }
-            SwiftUI.Section("Sets") {
-                ForEach(tree(nil), id: \.0.id) { s, depth in
-                    SetRow(set: s, depth: depth) { name = s.name; renaming = s }.tag(Section.set(s.id))
-                }
-                Button("Neues Set …", systemImage: "plus") { creating = true }.buttonStyle(.plain)
-            }
-            if !model.catalog.tags.isEmpty {
-                SwiftUI.Section("Tags") {
-                    ForEach(model.catalog.tags) { t in
-                        Label(t.name, systemImage: "tag").tag(Section.tag(t.id)).contextMenu {
-                            Button("Umbenennen oder zusammenführen …") { name = t.name; renamingTag = t }
-                            Button("Tag löschen") { model.edit { try $0.deleteTag(t.name) } }
-                        }
-                    }
-                }
-            }
-            SwiftUI.Section("Aufräumen") {
-                Label("Doppelte Dateien", systemImage: "doc.on.doc").tag(Section.duplicates)
-                Label("Verschiedene Fassungen", systemImage: "clock.arrow.circlepath").tag(Section.related)
-                Label("Nicht lesbar", systemImage: "exclamationmark.triangle").tag(Section.problems)
-                Label("Verlauf", systemImage: "list.bullet.rectangle").tag(Section.history)
-            }
-        }
-        // Wie im Finder: Pfeil rechts klappt auf, Pfeil links zu
-        .onKeyPress(.rightArrow) { expand(true) }
-        .onKeyPress(.leftArrow) { expand(false) }
-        .sheet(isPresented: $creating) { NewSetSheet() }
-        .alert("Set umbenennen", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }), presenting: renaming) { s in
-            TextField("Name", text: $name)
-            Button("Umbenennen") { let n = name; model.edit { try $0.renameSet(s.id, to: n) } }
-            Button("Abbrechen", role: .cancel) {}
-        }
-        .alert("Tag umbenennen", isPresented: Binding(get: { renamingTag != nil }, set: { if !$0 { renamingTag = nil } }), presenting: renamingTag) { t in
-            TextField("Name", text: $name)
-            Button("Umbenennen") { let n = name; model.edit { try $0.renameTag(t.name, to: n) } }
-            Button("Abbrechen", role: .cancel) {}
-        } message: { _ in Text("Gibt es den Namen schon, werden beide Tags zusammengeführt.") }
-    }
-}
-
-/// Ordner in der Seitenleiste: aufklappen, auswählen, ganz ein- und ausschalten
-struct FolderRow: View {
-    @Environment(AppModel.self) private var model
-    let node: FolderNode
-    let depth: Int
-    var body: some View {
-        let open = model.expandedFolders.contains(node.path), p = node.path
-        HStack(spacing: 4) {
-            Button {
-                if open { model.expandedFolders.remove(p) } else { model.expandedFolders.insert(p) }
-            } label: {
-                Image(systemName: "chevron.right").rotationEffect(.degrees(open ? 90 : 0)).frame(width: 16, height: 20).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain).opacity(node.children.isEmpty ? 0 : 1).disabled(node.children.isEmpty)
-            .accessibilityLabel(open ? "\(node.name) zuklappen" : "\(node.name) aufklappen").accessibilityHidden(node.children.isEmpty)
-            Text(node.name).lineLimit(1).truncationMode(.middle)
-            Spacer(minLength: 4)
-            Text("\(node.families)").font(.callout).monospacedDigit().foregroundStyle(.secondary).accessibilityLabel("\(node.families) Familien")
-            Switch(label: "Ordner \(node.name)", on: model.isFolderOn(p), partial: false, ink: .white, small: true) { on in
-                on ? model.activateFolder(p, .session) : model.deactivateFolder(p)
-            }.help("Alle Schriften in diesem Ordner ein- oder ausschalten")
-        }
-        .padding(.leading, CGFloat(depth) * 12)
-        .help(p)
-        .contextMenu {
-            Button("Temporär einschalten, bis zum Abmelden") { model.activateFolder(p, .session) }
-            Button("Dauerhaft einschalten") { model.activateFolder(p, .persistent) }
-            Button("Ausschalten") { model.deactivateFolder(p) }.disabled(!model.isFolderOn(p))
-            Divider()
-            Button("Im Finder zeigen") { model.reveal(p) }
-        }
-    }
-}
-
-struct SetRow: View {
-    @Environment(AppModel.self) private var model
-    let set: FontSet
-    let depth: Int
-    let rename: () -> Void
-    var body: some View {
-        let id = set.id
-        HStack {
-            Label(set.name, systemImage: set.isSmart ? "gearshape" : "rectangle.stack").lineLimit(1).padding(.leading, CGFloat(depth) * 12)
-                .help(set.isSmart ? "Smart Set, füllt sich selbst" : set.name)
+            if let title { Text(title).font(.system(size: 15, weight: .semibold)).lineLimit(1).padding(.leading, 8); Text(UI.count(model.rows.count, "Familie", "Familien")).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1) }
             Spacer()
-            Switch(label: "Set \(set.name)", on: model.activeSets.contains(id), partial: false, ink: .white, small: true) { on in
-                on ? model.activateSet(id, .session) : model.deactivateSet(id)
-            }
-        }
-        .contextMenu {
-            Button("Temporär aktivieren") { model.activateSet(id, .session) }
-            Button("Dauerhaft aktivieren") { model.activateSet(id, .persistent) }
-            Button("Deaktivieren") { model.deactivateSet(id) }
-            Divider()
-            Button("Umbenennen …", action: rename)
-            Menu("Verschieben nach") {
-                Button("Oberste Ebene") { model.edit { try $0.moveSet(id, to: nil) } }
-                ForEach(model.catalog.sets.filter { $0.id != id && !$0.isSmart }) { t in
-                    Button(t.name) { model.edit { try $0.moveSet(id, to: t.id) } }
-                }
-            }
-            Button("Set löschen (Schriften bleiben)") { model.edit { try $0.deleteSet(id) } }
+            FlatField(prompt: "Schrift suchen", text: $model.search, icon: "magnifyingglass", focusCall: model.searchCall).frame(minWidth: 160, maxWidth: 280).help("Suchen (⌘F)")
+        }.padding(.horizontal, UI.margin).frame(height: Self.height)
+    }
+}
+
+/// Leere Symbolleiste, damit die Fensterknöpfe auf der Höhe der Kopfzeile sitzen
+struct WindowSetup: NSViewRepresentable {
+    func makeNSView(context: Context) -> Probe { Probe() }
+    func updateNSView(_ v: Probe, context: Context) {}
+    final class Probe: NSView {
+        override func viewDidMoveToWindow() {
+            guard let w = window, w.toolbar == nil else { return }
+            w.toolbar = NSToolbar()
+            w.toolbarStyle = .unified
+            w.titlebarSeparatorStyle = .none
         }
     }
 }
 
-struct NewSetSheet: View {
+/// Was gerade geschehen ist und der Weg zurück. Erscheint nur, wenn es etwas zu sagen gibt, und geht von selbst wieder.
+struct StatusBar: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
-    @State private var name = ""
-    @State private var rule = ""
-    @State private var parent: Int64?
+    @State private var hover = false
     var body: some View {
-        Form {
-            TextField("Name", text: $name)
-            TextField("Regel für Smart Set (leer = normales Set)", text: $rule)
-            Picker("In", selection: $parent) {
-                Text("Oberste Ebene").tag(Int64?.none)
-                ForEach(model.catalog.sets.filter { !$0.isSmart }) { Text($0.name).tag(Int64?.some($0.id)) }
+        ZStack {
+            if model.busy || !model.message.isEmpty {
+                HStack(spacing: 8) {
+                    if model.busy { ProgressView().controlSize(.mini) }
+                    Text(model.message).lineLimit(1).truncationMode(.middle).help(model.message).accessibilityLabel("Meldung: \(model.message)").frame(maxWidth: 420).fixedSize(horizontal: true, vertical: false)
+                    Button("Zurücknehmen", systemImage: "arrow.uturn.backward") { model.undo() }.buttonStyle(FlatButton(quiet: true, size: 26)).disabled(model.busy).help("Letzte Änderung zurücknehmen (⌥⌘Z)")
+                }.font(.system(size: 13)).padding(.leading, 16).padding(.trailing, 4).frame(height: UI.control)
+                    .milk(Capsule()).onHover { hover = $0 }
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
-            HStack {
-                Spacer()
-                Button("Abbrechen", role: .cancel) { dismiss() }
-                Button("Anlegen") { model.createSet(name, parent: parent, rule: rule); dismiss() }
-                    .disabled(name.isEmpty).keyboardShortcut(.defaultAction)
-            }
-        }.padding().frame(width: 620)
+        }
+        .animation(.snappy(duration: 0.2), value: model.message.isEmpty)
+        .task(id: "\(model.message)\(model.busy)\(hover)") {
+            guard !model.message.isEmpty, !model.busy, !hover, model.manager != nil else { return }
+            try? await Task.sleep(for: .seconds(8))
+            if !Task.isCancelled { model.message = "" }
+        }
     }
 }
 
-/// Schriftbereich: Überschrift mit den passenden Schaltern, darunter Karten oder Liste
+/// Schriftbereich: Überschrift, Werkzeuge, Filter, darunter die Liste. Beim Stöbern nur der Kopf, die Kacheln liegen im Fenster dahinter.
 struct LibraryView: View {
     @Environment(AppModel.self) private var model
-    let cards: Bool
+    let bleed: Bool
+    @State private var head: CGFloat = 174
+    var body: some View {
+        // Der Kopf schwebt über der Liste und bleibt immer derselbe, sonst verlöre das Suchfeld beim Tippen den Cursor
+        ZStack(alignment: .top) {
+            if !bleed {
+                if model.rows.isEmpty { EmptyLibrary().padding(.top, head) } else { FamilyTable(top: head) }
+            }
+            LibraryHead(bleed: bleed).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { head = $0 }
+        }.frame(maxHeight: .infinity, alignment: .top)
+        .overlay(alignment: .bottom) { if model.selection.count > 1 { SelectionBar().transition(.move(edge: .bottom).combined(with: .opacity)) } }
+        .animation(.snappy(duration: 0.2), value: model.selection.count > 1)
+    }
+}
+
+/// Kopf des Schriftbereichs. Alle Werkzeuge stehen in einer Zeile, die Filter klappen darunter auf.
+struct LibraryHead: View {
+    @Environment(AppModel.self) private var model
+    @AppStorage("probetext") private var sample = ""
+    @AppStorage("probegroesse.kompakt") private var small = 20.0
+    @AppStorage("stoebern.zeichen") private var letters = 3.0
+    @AppStorage("stoebern.zoom") private var zoom = TileGrid.standard
+    let bleed: Bool
+    /// Höhe des Kopfs beim Stöbern mit eingeklappten Filtern
+    static let bleedHeight: CGFloat = TopBar.height + UI.control + 14
+
+    private var title: String {
+        switch model.section {
+        case .folder(let p): (p as NSString).lastPathComponent
+        case .set(let id): model.catalog.set(id)?.name ?? "Set"
+        case .tag(let id): model.catalog.tags.first { $0.id == id }?.name ?? "Tag"
+        case .active: "Aktiv"; case .favorites: "Favoriten"; case .installed: "Installiert"; case .adobe: "Adobe Fonts"
+        default: "Alle Schriften"
+        }
+    }
 
     var body: some View {
-        @Bindable var model = model
         VStack(alignment: .leading, spacing: 0) {
-            LibraryHeader().padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 8)
+            TopBar(library: true, title: bleed ? title : nil)
+            if !bleed { LibraryHeader().padding(.horizontal, UI.margin).padding(.top, 8).padding(.bottom, 16) }
             HStack(spacing: 8) {
-                ForEach(QuickFilter.allCases) { f in
-                    Toggle(f.rawValue, isOn: Binding(get: { model.quick.contains(f) }, set: { if $0 { model.quick.insert(f) } else { model.quick.remove(f) } }))
-                        .toggleStyle(.button).accessibilityHint("Filter")
+                FlatField(prompt: "Probetext", text: $sample, icon: "character.cursor.ibeam").frame(minWidth: 120, maxWidth: 260).help("Steht in jeder Zeile. Leer: Name der Familie")
+                switch model.view {
+                case .compact: Regler(name: "Größe", value: $small, range: 12...160, unit: " pt").frame(minWidth: 150, maxWidth: 210)
+                case .browse:
+                    Regler(name: "Zeichen", value: $letters, range: 1...16).frame(minWidth: 130, maxWidth: 180).help("So viele Zeichen stehen auf jeder Kachel. Mit mehr Zeichen wird sie breiter")
+                    Regler(name: "Zoom", value: Binding(get: { log2(zoom) }, set: { zoom = exp2($0) }), range: log2(TileGrid.smallest)...log2(TileGrid.largest), step: 0.02) { "\(Int((exp2($0) / TileGrid.standard * 100).rounded())) %" }
+                        .frame(minWidth: 130, maxWidth: 180).help("Auch mit zwei Fingern spreizen, ⌘ und Scrollen oder ⌘+ und ⌘−")
                 }
+                Spacer(minLength: 0)
                 SearchHelp()
-            }.padding(.horizontal, 16).padding(.bottom, 10)
-            if !model.searchError.isEmpty { Label(model.searchError, systemImage: "exclamationmark.triangle").foregroundStyle(.orange).padding(.horizontal, 16).padding(.bottom, 8) }
-            if model.rows.isEmpty { EmptyLibrary() }
-            else if cards { CardStack() }
-            else {
-                // Feste Aufteilung: Ein HSplitView, dessen Mindestbreite vom Inhalt abhängt, gerät in eine Layout-Schleife und stürzt ab
-                GeometryReader { g in
-                    HStack(spacing: 0) {
-                        FamilyList().frame(width: max(380, g.size.width * 0.45))
-                        Divider()
-                        DetailView().frame(width: max(0, g.size.width - max(380, g.size.width * 0.45) - 1), height: g.size.height).clipped()
-                    }
-                }
-            }
-        }.background(Color(white: 0.09))
+                ColorButton()
+                FilterButton()
+            }.padding(.horizontal, UI.margin).padding(.bottom, 14)
+            if model.filtersOpen { FilterPanel().padding(.horizontal, UI.margin).padding(.bottom, 14).transition(.move(edge: .top).combined(with: .opacity)) }
+            else if !model.filters.isEmpty { FilterChips().padding(.horizontal, UI.margin).padding(.bottom, 14) }
+            if !model.searchError.isEmpty { Label(model.searchError, systemImage: "exclamationmark.triangle").font(.system(size: 13)).padding(.horizontal, UI.margin).padding(.bottom, 10) }
+        }
+        .background { if bleed { Frost(material: .headerView, over: true) } }
+        .overlay(alignment: .bottom) { if bleed { Hairline() } }
+        .clipped()
     }
 }
 
 struct SearchHelp: View {
     @State private var shown = false
     private let examples = [("tag:elegant NICHT tag:trial", "Tags verknüpfen mit UND, ODER, NICHT"), ("gewicht:300-500", "Strichstärke von bis"),
-                            ("format:otf", "Dateiformat"), ("achse:wght", "Variable Schriften mit dieser Achse"), ("ist:favorit", "Schnitte mit Herz"),
+                            ("format:otf", "Dateiformat"), ("achse:wght", "Variable Schriften mit dieser Achse"), ("form:serif", "serif, slab, sans, script"),
+                            ("merkmal:kontrastreich", "schmal, breit, gleichmäßig, große-x-höhe …"), ("funktion:smcp", "Mit dieser OpenType-Funktion"), ("schnitte:8-99", "Umfang der Familie"), ("ist:favorit", "Schnitte mit Herz"),
                             ("ordner:Kunde", "Ordnername im Pfad"), ("quelle:adobe", "own, google, installed oder adobe")]
     var body: some View {
-        Button("Suchhilfe", systemImage: "questionmark.circle") { shown.toggle() }.popover(isPresented: $shown) {
+        Button("Suchhilfe", systemImage: "questionmark") { shown.toggle() }.buttonStyle(FlatButton(shape: .round, quiet: true, inverse: shown)).help("Was die Suche versteht").popover(isPresented: $shown) {
             Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 8) {
                 Text("Das versteht die Suche, außer Namen:").font(.headline).gridCellColumns(2)
                 ForEach(examples, id: \.0) { e in GridRow { Text(e.0).monospaced().textSelection(.enabled); Text(e.1) } }
@@ -268,43 +200,48 @@ struct SearchHelp: View {
 struct LibraryHeader: View {
     @Environment(AppModel.self) private var model
 
-    private func head(_ title: String, _ text: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title).font(.system(size: 26, design: .serif)).lineLimit(1).accessibilityAddTraits(.isHeader)
-            if !text.isEmpty { Text(text).foregroundStyle(.secondary).lineLimit(2) }
-        }
+    private var counts: String {
+        let on = model.rows.filter { $0.active > 0 }.count
+        return UI.count(model.rows.count, "Familie", "Familien") + (on > 0 ? " · \(on.formatted()) aktiv" : "")
+    }
+    private func head(_ title: String, _ text: String = "") -> some View { PageTitle(title: title, text: text.isEmpty ? counts : "\(counts) · \(text)") }
+    /// Schalter mit Beschriftung für alles, was als Ganzes an- und ausgeht
+    private func whole(_ label: String, _ on: Bool, _ change: @escaping @MainActor (Bool) -> Void) -> some View {
+        HStack(spacing: 10) { Text(label).font(.system(size: 13, weight: .medium)); Switch(label: label, on: on, change: change) }.padding(.leading, 6)
     }
 
     var body: some View {
-        HStack(alignment: .center, spacing: 14) {
+        HStack(alignment: .center, spacing: 8) {
             switch model.section {
             case .folder(let p):
                 let on = model.isFolderOn(p)
-                head((p as NSString).lastPathComponent, on ? "Eingeschaltet. Neue Schriften in diesem Ordner gehen von selbst an." : "Wird überwacht. Neue Dateien erscheinen von selbst, bleiben aber aus.")
+                head((p as NSString).lastPathComponent, on ? "Neue Schriften gehen von selbst an" : "Wird überwacht")
                 Spacer()
-                Button("Im Finder zeigen", systemImage: "folder") { model.reveal(p) }
-                Menu("Ganzer Ordner") {
-                    Button("Temporär einschalten, bis zum Abmelden") { model.activateFolder(p, .session) }
-                    Button("Dauerhaft einschalten") { model.activateFolder(p, .persistent) }
-                    Button("Ausschalten") { model.deactivateFolder(p) }.disabled(!on)
-                }.fixedSize()
-                Switch(label: "Ganzer Ordner", on: on, partial: false, ink: .white) { $0 ? model.activateFolder(p, .session) : model.deactivateFolder(p) }
+                Button("Im Finder zeigen", systemImage: "folder") { model.reveal(p) }.buttonStyle(.flatRound).help("Im Finder zeigen")
+                Menu {
+                    Button("Bis zum Abmelden aktivieren", systemImage: "power") { model.activateFolder(p, .session) }
+                    Button("Dauerhaft aktivieren", systemImage: "pin") { model.activateFolder(p, .persistent) }
+                    Button("Deaktivieren", systemImage: "poweroff") { model.deactivateFolder(p) }.disabled(!on)
+                } label: { Label("Weitere Aktionen", systemImage: "ellipsis") }.menuStyle(.button).buttonStyle(.flatRound).menuIndicator(.hidden)
+                whole("Ganzer Ordner", on) { $0 ? model.activateFolder(p, .session) : model.deactivateFolder(p) }
             case .set(let id):
                 let on = model.activeSets.contains(id)
-                head(model.catalog.set(id)?.name ?? "Set", on ? "Set ist eingeschaltet." : "Set ist aus.")
+                Button("Alle Sets", systemImage: "chevron.left") { model.section = .sets }.buttonStyle(.flatRound).help("Alle Sets").padding(.trailing, 6)
+                head(model.catalog.set(id)?.name ?? "Set")
                 Spacer()
-                Switch(label: "Ganzes Set", on: on, partial: false, ink: .white) { $0 ? model.activateSet(id, .session) : model.deactivateSet(id) }
-            case .tag(let id): head(model.catalog.tags.first { $0.id == id }?.name ?? "Tag", "Schriften mit diesem Tag"); Spacer()
-            case .active: head("Aktiv", "Eigene und Google-Schriften, die gerade an sind"); Spacer()
-            case .favorites: head("Favoriten", "Familien, in denen mindestens ein Schnitt ein Herz hat"); Spacer()
-            case .installed: head("Installiert", "Schriften aus den Schriftordnern von macOS"); Spacer()
+                if let s = model.catalog.set(id), !s.isSmart { Button("Schriften hinzufügen", systemImage: "plus") { model.picking = s }.buttonStyle(.flatMain).help("Suchen, auswählen, zum Set hinzufügen") }
+                whole("Ganzes Set", on) { $0 ? model.activateSet(id, .session) : model.deactivateSet(id) }
+            case .tag(let id): head(model.catalog.tags.first { $0.id == id }?.name ?? "Tag", "Tag"); Spacer()
+            case .active: head("Aktiv"); Spacer()
+            case .favorites: head("Favoriten"); Spacer()
+            case .installed: head("Installiert", "Aus den Schriftordnern von macOS"); Spacer()
             case .adobe:
-                head("Adobe Fonts", "Neue Schriften aktivierst du bei Adobe. Sie erscheinen danach von selbst hier.")
+                head("Adobe Fonts", "Neu aktivierte erscheinen von selbst")
                 Spacer()
-                Button("Adobe Fonts öffnen", systemImage: "arrow.up.right.square") { model.openAdobeFonts(model.selection.count == 1 ? model.selection.first! : "") }
-            default: head("Alle Schriften", ""); Spacer()
+                Button("Adobe Fonts öffnen", systemImage: "arrow.up.right") { model.openAdobeFonts(model.selection.count == 1 ? model.selection.first! : "") }.buttonStyle(.flat)
+            default: head("Alle Schriften"); Spacer()
             }
-        }
+        }.frame(minHeight: 50)
     }
 }
 
@@ -318,60 +255,24 @@ struct EmptyLibrary: View {
                     Label("Adobe Fonts verbinden", systemImage: "cloud")
                 } description: {
                     Text("Zeigt die Schriften, die du in der Creative Cloud aktiviert hast. Eine Anmeldung ist hier nicht nötig, die App liest nur den Ordner der Creative Cloud.")
-                } actions: { Button("Verbinden") { model.connect(.adobe) }.buttonStyle(.borderedProminent) }
-            } else if !model.search.isEmpty || !model.quick.isEmpty {
+                } actions: { Button("Verbinden") { model.connect(.adobe) }.buttonStyle(.flatMain) }
+            } else if !model.search.isEmpty || !model.filters.isEmpty {
                 ContentUnavailableView {
                     Label("Nichts gefunden", systemImage: "magnifyingglass")
-                } actions: { Button("Suche und Filter löschen") { model.search = ""; model.quick = [] } }
+                } actions: { Button("Suche und Filter löschen") { model.search = ""; model.filters = [] }.buttonStyle(.flat) }
             } else if model.roots.isEmpty {
                 ContentUnavailableView {
                     Label("Noch keine Schriften", systemImage: "folder.badge.plus")
                 } description: { Text("Wähle einen Ordner mit Schriften. Die Dateien bleiben, wo sie sind.") }
-                actions: { Button("Ordner hinzufügen …") { model.addFolder(.own) }.buttonStyle(.borderedProminent) }
+                actions: { Button("Ordner hinzufügen …") { model.addFolder(.own) }.buttonStyle(.flatMain) }
+            } else if case .set(let id) = model.section, let s = model.catalog.set(id), !s.isSmart {
+                ContentUnavailableView {
+                    Label("Noch keine Schriften", systemImage: "textformat")
+                } description: { Text("Such dir die Schriften für dieses Set aus. Sie bleiben, wo sie sind.") }
+                actions: { Button("Schriften hinzufügen") { model.picking = s }.buttonStyle(.flatMain) }
             } else if model.section == .favorites {
                 ContentUnavailableView("Noch keine Favoriten", systemImage: "heart", description: Text("Klick auf das Herz einer Schrift oder drück ⌘L."))
             } else { ContentUnavailableView("Hier ist noch nichts", systemImage: "tray") }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-}
-
-struct FamilyList: View {
-    @Environment(AppModel.self) private var model
-    @State private var tag = ""
-
-    var body: some View {
-        @Bindable var model = model
-        let keys = model.selectedKeys
-        VStack(spacing: 0) {
-            Table(model.rows, selection: $model.selection) {
-                TableColumn("") { r in HeartButton(names: model.faceNames([r.name]), what: r.name, size: 13) }.width(24)
-                TableColumn("Familie", value: \.name).width(min: 140, ideal: 220)
-                TableColumn("Schnitte") { Text("\($0.styles)") }.width(60)
-                TableColumn("Aktiv") { Text($0.active == 0 ? "" : "\($0.active)") }.width(50)
-                TableColumn("Quelle", value: \.source).width(min: 60, ideal: 90)
-                TableColumn("Tags", value: \.tags)
-            }
-            HStack {
-                Text("\(model.rows.count) Familien, \(keys.count) gewählt")
-                Spacer()
-                Menu("Aktivieren") {
-                    Button("Temporär, bis zum Abmelden") { model.activate(keys, .session) }
-                    Button("Dauerhaft") { model.activate(keys, .persistent) }
-                }.fixedSize()
-                Button("Deaktivieren") { model.deactivate(keys) }
-                Menu("Set") {
-                    ForEach(model.catalog.sets.filter { !$0.isSmart }) { s in Button("Zu „\(s.name)“") { model.edit { try $0.add(keys, toSet: s.id) } } }
-                    if case .set(let id) = model.section, model.catalog.set(id)?.isSmart == false {
-                        Divider()
-                        Button("Aus diesem Set nehmen") { model.edit { try $0.remove(keys, fromSet: id) } }
-                    }
-                }.fixedSize()
-            }.padding(6).disabled(keys.isEmpty)
-            HStack {
-                TextField("Tag", text: $tag)
-                Button("Taggen") { let t = tag; model.edit { try $0.tag(keys, with: [t]) } }
-                Button("Tag entfernen") { let t = tag; model.edit { try $0.untag(keys, t) } }
-            }.padding([.horizontal, .bottom], 6).disabled(keys.isEmpty)
-        }
     }
 }

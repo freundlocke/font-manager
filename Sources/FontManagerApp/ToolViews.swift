@@ -1,6 +1,5 @@
 import FontLibrary
 import FontManagerCore
-import FontSources
 import FontStore
 import SwiftUI
 
@@ -11,13 +10,12 @@ struct ToolPage<Content: View, Footer: View>: View {
     @ViewBuilder let footer: Footer
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.system(size: 26, design: .serif)).accessibilityAddTraits(.isHeader)
-                Text(text).foregroundStyle(.secondary).lineLimit(3)
-            }.padding(16)
-            content.frame(maxWidth: .infinity, maxHeight: .infinity)
-            HStack(spacing: 10) { footer }.padding(12)
-        }
+            PageTitle(title: title, text: text).padding(.horizontal, UI.margin).padding(.top, 8).padding(.bottom, 20)
+            Hairline()
+            content.frame(maxWidth: .infinity, maxHeight: .infinity).scrollContentBackground(.hidden).listStyle(.inset).padding(.horizontal, 6)
+            Hairline()
+            HStack(spacing: 8) { footer }.font(.system(size: 13)).padding(.horizontal, UI.margin).frame(height: 56)
+        }.buttonStyle(.flat)
     }
 }
 
@@ -32,7 +30,7 @@ struct FileLabel: View {
                 Text(((path as NSString).deletingLastPathComponent as NSString).abbreviatingWithTildeInPath).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }.help(path)
             Spacer()
-            Button("Im Finder zeigen", systemImage: "folder") { model.reveal(path) }.labelStyle(.iconOnly).help("Im Finder zeigen")
+            Button("Im Finder zeigen", systemImage: "folder") { model.reveal(path) }.buttonStyle(FlatButton(shape: .round, quiet: true, size: 28)).help("Im Finder zeigen")
         }
     }
 }
@@ -52,7 +50,7 @@ struct FoldersView: View {
                 let s = status(r)
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(name(r)).font(.title3)
+                        Text(name(r)).font(.system(size: 15, weight: .medium))
                         if r.kind.isLibrary { Text((r.path as NSString).abbreviatingWithTildeInPath).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle) }
                         Label(s.1, systemImage: s.0).foregroundStyle(.secondary)
                     }.help(r.path)
@@ -63,7 +61,7 @@ struct FoldersView: View {
                 }.padding(.vertical, 6)
             }
         } footer: {
-            Button("Ordner hinzufügen …", systemImage: "plus") { model.addFolder(.own) }.buttonStyle(.borderedProminent)
+            Button("Ordner hinzufügen …", systemImage: "plus") { model.addFolder(.own) }.buttonStyle(.flatMain)
             Button("Google-Fonts-Ordner …") { model.addFolder(.google) }
             if !model.isConnected(.adobe) { Button("Adobe Fonts verbinden", systemImage: "cloud") { model.connect(.adobe) } }
             if !model.isConnected(.installed) { Button("Installierte Schriften zeigen", systemImage: "desktopcomputer") { model.connect(.installed) } }
@@ -160,51 +158,7 @@ struct HistoryView: View {
                 }
             }
         } footer: {
-            Button("Letzte Änderung zurücknehmen", systemImage: "arrow.uturn.backward") { model.undo() }.disabled(!actions.contains { !$0.undone })
+            Text(UI.count(actions.count, "Änderung", "Änderungen"))
         }.task(id: model.message) { actions = (try? model.manager?.store.actions()) ?? [] }
-    }
-}
-
-/// Ganzer Google-Katalog, auch Familien ohne Datei (F10). Schlicht, die Gestaltung folgt in Phase 4.
-struct GoogleView: View {
-    @Environment(AppModel.self) private var model
-    @State private var families: [GoogleFonts.Family] = []
-    @State private var states: [String: String] = [:]
-    @State private var fetched: Date?
-    var body: some View {
-        ToolPage(title: "Google-Katalog", text: "Alle Familien von Google Fonts. Geladene Schriften liegen im Ordner der App und werden gleich temporär aktiviert.") {
-            if fetched == nil {
-                ContentUnavailableView("Noch kein Katalog geladen", systemImage: "globe", description: Text("Dafür braucht es einmalig den API-Schlüssel von Google im Schlüsselbund. Die Schritte stehen im Phasenplan unter 2.2."))
-            } else if families.isEmpty { ContentUnavailableView.search(text: model.search) } else { List(families.prefix(500), id: \.family) { f in
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(f.family).font(.title3)
-                        Text("\(f.category ?? "") · \((f.axes ?? []).isEmpty ? "statisch" : "variabel") · \(f.version)").foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Text(states[f.family] ?? "").foregroundStyle(.secondary)
-                    Button("Laden und aktivieren") { model.loadGoogle(f.family) }
-                    if !(f.axes ?? []).isEmpty { Button("Statisch laden") { model.loadGoogle(f.family, preferStatic: true) } }
-                }.padding(.vertical, 3)
-            } }
-        } footer: {
-                Text(fetched.map { "\(families.count) Familien, Katalog vom \($0.formatted(date: .abbreviated, time: .shortened))" } ?? "")
-                Spacer()
-                Button("Katalog neu laden", systemImage: "arrow.clockwise") { model.refreshGoogleCatalog() }.disabled(model.busy)
-        }
-        .task(id: "\(model.search)|\(model.message)") {
-            guard let m = model.manager, let c = m.googleCatalog() else { return }
-            fetched = c.fetched
-            families = c.search(model.search)
-            var s: [String: String] = [:]
-            for f in families.prefix(500) {
-                s[f.family] = switch (try? await m.googleState(f)) ?? .notLoaded {
-                case .notLoaded: ""
-                case .present(let v): v.map { "vorhanden, \($0)" } ?? "vorhanden"
-                case .updateAvailable(let a, let b): "Update \(a) → \(b)"
-                }
-            }
-            states = s
-        }
     }
 }

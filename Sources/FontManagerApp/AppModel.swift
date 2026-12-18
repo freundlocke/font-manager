@@ -1,9 +1,9 @@
 import AppKit
 import FontActivation
+import FontAnalysis
 import FontBridge
 import FontLibrary
 import FontManagerCore
-import FontPreview
 import FontStore
 import Observation
 import SwiftUI
@@ -13,17 +13,61 @@ struct FamilyRow: Identifiable, Hashable {
     var name: String, styles: Int, active: Int, source: String, tags: String
     /// Schnitte mit Herz
     var hearts = 0
+    /// PostScript-Namen aller Schnitte
+    var names: [String] = []
+    /// Schnitt für die Probe und höchstens sechs für die Strichstärken. Fertig ausgesucht, damit beim Rollen nichts zu rechnen bleibt
+    var probe: CatalogFace?, steps: [CatalogFace] = []
+    /// Umfang der Strichstärken in Worten
+    var range = ""
+    /// Sets, in denen die Familie liegt
+    var sets: [Int64] = []
+    var italics = 0
+    /// Achsen, falls es eine variable Fassung gibt
+    var axes: Set<String> = []
+    var form: FaceForm?
+    var isVariable: Bool { !axes.isEmpty }
+    static func == (a: Self, b: Self) -> Bool {
+        a.name == b.name && a.styles == b.styles && a.active == b.active && a.source == b.source && a.tags == b.tags && a.hearts == b.hearts && a.axes == b.axes && a.sets == b.sets && a.form?.form == b.form?.form && a.probe?.path == b.probe?.path
+    }
+    func hash(into h: inout Hasher) { h.combine(name) }
+}
+
+/// Deutsche Namen der üblichen Achsen
+enum AxisName {
+    static func label(_ tag: String) -> String {
+        ["wght": "Strichstärke", "wdth": "Breite", "slnt": "Neigung", "ital": "Kursiv", "opsz": "Optische Größe", "MONO": "Mono", "SERF": "Serifen", "XHGT": "x-Höhe", "CONT": "Kontrast"][tag] ?? tag
+    }
+    static func list(_ axes: Set<String>) -> String {
+        let order = ["wght", "wdth", "opsz", "slnt", "ital"]
+        return (order.filter(axes.contains) + axes.subtracting(order).sorted()).map(label).joined(separator: ", ")
+    }
+}
+
+/// Deutsche Namen für Strichstärken
+enum WeightName {
+    static func label(_ w: Int) -> String {
+        switch w { case ..<150: "Haarfein"; case ..<250: "Fein"; case ..<350: "Leicht"; case ..<450: "Normal"; case ..<550: "Medium"; case ..<650: "Halbfett"; case ..<750: "Fett"; case ..<850: "Extrafett"; default: "Schwarz" }
+    }
 }
 
 enum Section: Hashable {
-    case all, active, favorites, adobe, installed, google, folder(String), set(Int64), tag(Int64), duplicates, related, problems, folders, history
+    case all, active, favorites, adobe, installed, google, folder(String), sets, set(Int64), tag(Int64), duplicates, related, problems, folders, history
 }
 
-/// Häufige Filter zum Anklicken, zusätzlich zur Suche
-enum QuickFilter: String, CaseIterable, Identifiable {
-    case active = "Aktiv", favorite = "Favoriten", variable = "Variabel", italic = "Kursiv", mono = "Mono"
-    var id: String { rawValue }
-    var rule: Rule { switch self { case .active: .active; case .favorite: .favorite; case .variable: .variable; case .italic: .italic; case .mono: .monospaced } }
+/// Ein Schnitt mit allen Dateien, in denen er vorliegt
+struct StyleGroup: Identifiable {
+    var id: String { face.psName }
+    let face: CatalogFace, files: [CatalogFace]
+}
+
+/// `compact` ist die Liste: Name und Probe in einer Zeile, der Name obenbündig. `browse` sind die Kacheln
+enum ViewMode: String { case compact, browse }
+
+/// Großansicht einer Familie. `from` ist die Kachel, aus der sie aufgeht, in Fensterkoordinaten
+struct Stage: Equatable {
+    var family: String, from: CGRect?
+    /// Zeichen der Kachel, aus der sie aufgeht. Leer, wenn sie aus der Liste kommt
+    var text = ""
 }
 
 /// Frage an den Nutzer, bevor etwas geschieht.
@@ -41,20 +85,60 @@ final class AppModel {
     var activeSets: Set<Int64> = []
     var section: Section? = .all { didSet { refreshRows() } }
     var search = "" { didSet { refreshRows() } }
-    var quick: Set<QuickFilter> = [] { didSet { refreshRows() } }
+    var filters: Set<FilterOption> = [] { didSet { refreshRows() } }
+    /// Familien je Filter in der ganzen Bibliothek
+    private(set) var filterCounts: [FilterOption: Int] = [:]
+    var filtersOpen = UserDefaults.standard.bool(forKey: "filter.offen") { didSet { UserDefaults.standard.set(filtersOpen, forKey: "filter.offen") } }
+    var stage: Stage? { didSet { if stage == nil { deep = false } } }
+    var colorMode = ColorMode(rawValue: UserDefaults.standard.string(forKey: "farbe") ?? "") ?? (UserDefaults.standard.object(forKey: "stoebern.farbe") as? Bool == false ? .none : .form) {
+        didSet { if oldValue != .none { lastColor = oldValue }; UserDefaults.standard.set(colorMode.rawValue, forKey: "farbe"); refreshTones() }
+    }
+    @ObservationIgnored private(set) var lastColor = ColorMode.form
+    var tones: [String: Palette.Pair] = [:]
+    /// Das Set, für das gerade Schriften ausgesucht werden
+    var picking: FontSet?
+    var stageTab = StageTab.overview
+    /// Zählt hoch, wenn die Großansicht zurück in die Kachel soll
+    var stageClose = 0
     var rows: [FamilyRow] = []
     var folderTree: [FolderNode] = []
     var folderSwitches: [String: FolderSwitch] = [:]
     var expandedFolders: Set<String> = []
-    var selection: Set<String> = []
+    var selection: Set<String> = [] { didSet { if let a = anchor, !selection.contains(a) { anchor = selection.count == 1 ? selection.first : nil } else if anchor == nil { anchor = selection.first } } }
+    /// Zuletzt angeklickte Familie, von hier aus gehen Umschalttaste und Pfeile weiter
+    private(set) var anchor: String?
+    var view = ViewMode(rawValue: UserDefaults.standard.string(forKey: "darstellung") ?? "") ?? .compact { didSet { UserDefaults.standard.set(view.rawValue, forKey: "darstellung") } }
+    var tab = DetailTab(rawValue: UserDefaults.standard.string(forKey: "reiter") ?? "") ?? .styles { didSet { UserDefaults.standard.set(tab.rawValue, forKey: "reiter") } }
+    var sidebar = UserDefaults.standard.object(forKey: "seitenleiste") as? Bool ?? true { didSet { UserDefaults.standard.set(sidebar, forKey: "seitenleiste") } }
+    /// Zählt hoch, wenn der Cursor ins Suchfeld soll
+    var searchCall = 0
+    /// Steigt beim Vergrößern und sinkt beim Verkleinern der Kacheln über das Menü
+    var zoomCall = 0
+    /// Familien, deren Schnitte in der Liste aufgeklappt sind
+    var openRows: Set<String> = []
+    /// Diese Zeile soll ins Bild rollen: bei Pfeiltasten und beim Wechsel zur Liste, nicht beim Klicken
+    var scrollTarget: String?
+    /// Rollt die Liste gerade? Dann hebt der Zeiger keine Zeilen hervor
+    @ObservationIgnored var rolling = false
+    /// Liegt die Großansicht über dem Fenster? Was darunter ist, wird unscharf
+    var deep = false
+    let demo = ProcessInfo.processInfo.environment["FONTMANAGER_PROBELAUF"].map { ["fenster", "klicks"].contains($0) } ?? false
+    /// Nur für den Rundgang: zeigt eine Zeile, ein Set oder eine Kachel wie beim Überfahren
+    var demoHover: String?
+    var demoTile: Int?
+    /// Nur für Rundgang und Klickprobe: öffnet die Kachel mit dieser Nummer wie ein ⌥-Klick
+    var demoOpen: Int?
     var message = ""
     var searchError = ""
+    /// Zählt hoch, wenn ein neuer Google-Katalog da ist
+    var googleVersion = 0
     var busy = false
     var question: Question?
     private var bridge: BridgeServer?
 
     init() {
-        do { manager = try FontManager() } catch {
+        // Der Rundgang für Bilder rührt die Schriftverwaltung von macOS nicht an
+        do { manager = demo ? try FontManager(system: DemoFontSystem()) : try FontManager() } catch {
             manager = nil
             message = "Datenbank lässt sich nicht öffnen: \(error.localizedDescription)"
         }
@@ -74,8 +158,9 @@ final class AppModel {
             switch ProcessInfo.processInfo.environment["FONTMANAGER_PROBELAUF"] {
             case "ansichten": await walkThrough()
             case "aktivieren": await massActivation()
-            case "bild": snapshot()
             case "fenster": await windowTour()
+            case "klicks": await clickTest()
+            case "rollen": await scrollTest()
             default: break
             }
         } catch { message = error.localizedDescription }
@@ -96,75 +181,6 @@ final class AppModel {
         }
         do { bridge = try BridgeServer { await service.handle($0) } }
         catch { message = "Claude-Zugang nicht verfügbar: \(error.localizedDescription)" }
-    }
-
-    /// Wählt jede Familie einmal in beiden Ansichten aus und beendet das Programm. Findet Abstürze der Oberfläche.
-    private func walkThrough() async {
-        var slowest = (Duration.zero, "")
-        for view in [0, 1] {
-            UserDefaults.standard.set(view, forKey: "ansicht")
-            for row in rows {
-                let t = ContinuousClock.now
-                selection = [row.name]
-                for _ in 0..<3 { try? await Task.sleep(for: .milliseconds(5)) }
-                let d = ContinuousClock.now - t
-                if d > slowest.0 { slowest = (d, row.name) }
-            }
-        }
-        print("Probelauf bestanden: \(rows.count) Familien in zwei Ansichten, langsamste \(slowest.1) mit \(slowest.0)")
-        UserDefaults.standard.set(0, forKey: "ansicht")
-        NSApp.terminate(nil)
-    }
-
-    /// Geht durch alle Bereiche und legt je ein Bild des eigenen Fensters in den Ordner FONTMANAGER_BILD.
-    private func windowTour() async {
-        let dir = ProcessInfo.processInfo.environment["FONTMANAGER_BILD"] ?? NSTemporaryDirectory()
-        func shot(_ name: String) async {
-            try? await Task.sleep(for: .milliseconds(1200))
-            guard let v = NSApp.windows.first(where: { $0.title == "Font-Manager" })?.contentView?.superview,
-                  let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return print("kein Fenster") }
-            v.cacheDisplay(in: v.bounds, to: rep)
-            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
-        }
-        await shot("alle")
-        if let f = folderTree.first?.children.dropFirst().first { section = .folder(f.path); if let r = rows.first { selection = [r.name] }; await shot("ordner") }
-        let areas: [(String, Section)] = [("favoriten", .favorites), ("adobe", .adobe), ("google", .google), ("verwalten", .folders), ("duplikate", .duplicates),
-                                          ("verwandt", .related), ("probleme", .problems), ("verlauf", .history)]
-        for (n, s) in areas { selection = []; section = s; await shot(n) }
-        // Seitenleiste für sich, samt Auswahl über die Liste selbst
-        func tables(_ v: NSView) -> [NSTableView] { (v as? NSTableView).map { [$0] } ?? v.subviews.flatMap(tables) }
-        if let w = NSApp.windows.first(where: { $0.title == "Font-Manager" }), let v = w.contentView, let t = tables(v).first {
-            print("Darstellung \(t.effectiveAppearance.name.rawValue), \(t.numberOfRows) Zeilen")
-            for r in 0..<min(t.numberOfRows, 16) { t.selectRowIndexes([r], byExtendingSelection: false); try? await Task.sleep(for: .milliseconds(60)); print(r, section.map { "\($0)".suffix(60) } ?? "–") }
-            if let rep = t.bitmapImageRepForCachingDisplay(in: t.bounds) {
-                t.cacheDisplay(in: t.bounds, to: rep)
-                try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/leiste.png"))
-            }
-        }
-        UserDefaults.standard.set(false, forKey: "karten")
-        section = .all; selection = rows.first.map { [$0.name] } ?? []
-        await shot("liste")
-        UserDefaults.standard.removeObject(forKey: "karten")
-        print("Rundgang fertig")
-        NSApp.terminate(nil)
-    }
-
-    /// Zeichnet die ersten Karten in eine PNG-Datei (FONTMANAGER_BILD) und beendet das Programm. Für Prüfungen ohne Bildschirmzugriff.
-    private func snapshot() {
-        let open = ProcessInfo.processInfo.environment["FONTMANAGER_OFFEN"]
-        let shown = Array(rows.prefix(9).enumerated())
-        let view = VStack(spacing: -10) {
-            ForEach(shown, id: \.element.id) { i, row in
-                Card(row: row, color: Palette.color(i), sample: "", size: 34, open: row.name == open, toggleOpen: {})
-            }
-        }.padding(16).frame(width: 1000).background(Color(white: 0.09)).environment(self)
-        let r = ImageRenderer(content: view)
-        r.scale = 2
-        if let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
-           let png = rep.representation(using: .png, properties: [:]) {
-            try? png.write(to: URL(fileURLWithPath: ProcessInfo.processInfo.environment["FONTMANAGER_BILD"] ?? "/dev/null"))
-        }
-        NSApp.terminate(nil)
     }
 
     /// Aktiviert alle Familien eines Filters temporär und misst, wie lange die Oberfläche höchstens stillsteht. Danach Notausgang.
@@ -206,12 +222,15 @@ final class AppModel {
         folderSwitches = (try? await manager.folderSwitches()) ?? [:]
         refreshRows()
         let (c, r) = (catalog, roots)
-        let tree = await Task.detached { c.folderTree(r) }.value
+        let (tree, counts) = await Task.detached { (c.folderTree(r), FilterOption.counts(c)) }.value
+        filterCounts = counts
         if tree != folderTree {
             // Neue Ordner zeigen ihre erste Ebene sofort
             expandedFolders.formUnion(Set(tree.map(\.path)).subtracting(folderTree.map(\.path)))
             folderTree = tree
         }
+        refreshTones()
+        warm()
     }
 
     func sync() async {
@@ -220,6 +239,10 @@ final class AppModel {
         defer { busy = false }
         do {
             let r = try await manager.sync { p in Task { @MainActor [weak self] in if self?.busy == true { self?.message = "Lese \(p.done) von \(p.total)" } } }
+            await refresh()
+            let n = try await manager.measureForms { p in Task { @MainActor [weak self] in if self?.busy == true { self?.message = "Messe Formen, \(p.done) von \(p.total)" } } }
+            let f = try await manager.fillFoundries()
+            if n > 0 || f > 0 { await refresh() }
             message = "\(catalog.byFamily.count) Familien; neu \(r.added), geändert \(r.changed), verschoben \(r.moved), weg \(r.missing), unlesbar \(r.broken)"
         } catch { message = error.localizedDescription }
     }
@@ -232,7 +255,7 @@ final class AppModel {
             do { rule = try RuleParser.parse(search) { s in Int64(s) ?? sets.first { $0.name.caseInsensitiveCompare(s) == .orderedSame }?.id } }
             catch { searchError = error.localizedDescription }
         }
-        if !quick.isEmpty { rule = .all((rule.map { [$0] } ?? []) + QuickFilter.allCases.filter(quick.contains).map(\.rule)) }
+        if !filters.isEmpty { rule = .all((rule.map { [$0] } ?? []) + [FilterOption.rule(filters)]) }
         var allowed: Set<String>?
         switch section {
         case .active: allowed = Set(catalog.faces.filter { $0.kind.isLibrary && catalog.activePaths.contains($0.path) }.map(\.family))
@@ -246,18 +269,88 @@ final class AppModel {
         }
         let found: [(name: String, faces: [CatalogFace])] = rule.map { catalog.families($0) }
             ?? catalog.byFamily.keys.map { n in (n, catalog.faces(for: .family(n)).filter { !$0.format.isWebFont }) }.filter { !$0.1.isEmpty }
+        var homes: [String: [Int64]] = [:]
+        for s in catalog.sets where !s.isSmart { for k in (catalog.members[s.id] ?? []) { if k.kind == .family { homes[k.key, default: []].append(s.id) } } }
         rows = found.filter { allowed?.contains($0.name) ?? true }.map { name, faces in
             let t = faces.reduce(into: Set<Int64>()) { $0.formUnion(catalog.tags(of: $1)) }
+            let steps = Dictionary(grouping: faces.filter { $0.usable && !$0.italic }, by: \.weight).compactMap { $1.first }.sorted { $0.weight < $1.weight }
+            let ends = [steps.first, steps.last].compactMap { $0.map { WeightName.label($0.weight) } }
             return FamilyRow(name: name, styles: Set(faces.map(\.psName)).count, active: Set(faces.filter { catalog.activePaths.contains($0.path) }.map(\.psName)).count,
                              source: RootKind.allCases.filter { k in faces.contains { $0.kind == k } }.map(\.label).joined(separator: ", "),
                              tags: catalog.tags.filter { t.contains($0.id) }.map(\.name).joined(separator: ", "),
-                             hearts: Set(faces.map(\.psName)).intersection(catalog.favorites).count)
+                             hearts: Set(faces.map(\.psName)).intersection(catalog.favorites).count, names: Array(Set(faces.map(\.psName))),
+                             probe: Specimen.regular(faces), steps: steps.count <= 6 ? steps : (0..<6).map { steps[$0 * (steps.count - 1) / 5] },
+                             range: Set(ends).count == 2 ? ends.joined(separator: " bis ") : ends.first ?? "",
+                             sets: homes[name] ?? [], italics: Set(faces.filter(\.italic).map(\.psName)).count, axes: Set(faces.flatMap(\.axes)), form: catalog.forms[name])
         }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         let still = selection.intersection(rows.map(\.name))
         if still != selection { selection = still }
     }
 
+    @ObservationIgnored private var warming: Task<Void, Never>?
+    /// Öffnet die Schriften der Liste im Voraus abseits der Oberfläche, erst die Proben, dann die Strichstärken
+    private func warm() {
+        warming?.cancel()
+        let probes = rows.compactMap { r in r.probe.map { ($0, FamilyName.split(r.name).0) } }, steps = rows.flatMap(\.steps)
+        let d = UserDefaults.standard, size = d.object(forKey: "probegroesse.kompakt") as? Double ?? 20
+        warming = Task.detached(priority: .utility) {
+            for (f, t) in probes.prefix(4000) { if Task.isCancelled { return }; FontCache.prime(f, size, t) }
+            for f in steps.prefix(6000) { if Task.isCancelled { return }; FontCache.prime(f, 18, "a") }
+        }
+    }
+    /// Familien zu einem Suchtext, dieselbe Sprache wie im Suchfeld. Leer bei einem Tippfehler in der Regel
+    func names(matching text: String, _ filters: Set<FilterOption> = []) -> [String] {
+        let sets = catalog.sets
+        var rules: [Rule] = []
+        if !text.trimmingCharacters(in: .whitespaces).isEmpty {
+            guard let r = try? RuleParser.parse(text, resolveSet: { s in Int64(s) ?? sets.first { $0.name.caseInsensitiveCompare(s) == .orderedSame }?.id }) else { return [] }
+            rules.append(r)
+        }
+        if !filters.isEmpty { rules.append(FilterOption.rule(filters)) }
+        let found = rules.isEmpty ? catalog.byFamily.keys.filter { n in catalog.faces(for: .family(n)).contains { !$0.format.isWebFont } } : catalog.families(.all(rules)).map(\.name)
+        return found.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
     var selectedKeys: [FontKey] { selection.sorted().map { .family($0) } }
+
+    /// Klick in Liste oder Kachel: Ist die Familie schon allein gewählt, klappt die Schriftübersicht wieder ein
+    func click(_ name: String, adding: Bool = false, extending: Bool = false) {
+        if !adding, !extending, selection == [name] { selection = [] } else { select(name, adding: adding, extending: extending) }
+    }
+    /// Wählt eine Familie, mit ⌘ kommt sie dazu oder geht weg, mit ⇧ alles bis dorthin
+    func select(_ name: String, adding: Bool = false, extending: Bool = false) {
+        if extending, let a = anchor, let i = rows.firstIndex(where: { $0.name == a }), let j = rows.firstIndex(where: { $0.name == name }) {
+            selection.formUnion(rows[min(i, j)...max(i, j)].map(\.name))
+        } else if adding {
+            if selection.contains(name) { selection.remove(name) } else { selection.insert(name); anchor = name }
+        } else {
+            selection = [name]
+            anchor = name
+        }
+    }
+    /// Leertaste: Ist alles Gewählte schon an, geht es aus, sonst an
+    func toggleSelection() -> Bool {
+        let chosen = rows.filter { selection.contains($0.name) }
+        guard !chosen.isEmpty else { return false }
+        setActive(selectedKeys, !chosen.allSatisfy { $0.active > 0 })
+        return true
+    }
+    func setActive(_ keys: [FontKey], _ on: Bool) { on ? activate(keys, .session) : deactivate(keys) }
+    func faces(_ family: String) -> [CatalogFace] { catalog.faces(for: .family(family)).filter { !$0.format.isWebFont } }
+    /// Jeder Schnitt einmal. Gibt es ihn in mehreren Dateien (OTF und TTF, Kopien), steht die aktive vorne, sonst die erste lesbare.
+    func styles(_ family: String) -> [StyleGroup] {
+        var order: [String] = [], groups: [String: [CatalogFace]] = [:]
+        for f in faces(family) { if groups[f.psName] == nil { order.append(f.psName) }; groups[f.psName, default: []].append(f) }
+        return order.map { n in
+            let g = groups[n]!
+            return StyleGroup(face: g.first { catalog.activePaths.contains($0.path) } ?? g.first(where: \.usable) ?? g[0], files: g)
+        }
+    }
+    func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        message = "Kopiert"
+    }
 
     // MARK: Vorgänge
 
@@ -316,9 +409,10 @@ final class AppModel {
         guard !names.isEmpty else { return }
         run { try await $0.edit { try $0.setFavorite(names, on) }; return on ? "Zu den Favoriten" : "Aus den Favoriten genommen" }
     }
-    func faceNames(_ families: Set<String>) -> [String] {
-        families.flatMap { catalog.faces(for: .family($0)) }.filter { !$0.format.isWebFont }.map(\.psName)
-    }
+    /// Gehört die Familie schon in dieses Set?
+    func sets(of family: String) -> [FontSet] { catalog.sets.filter { !$0.isSmart && (catalog.members[$0.id] ?? []).contains(.family(family)) } }
+    func open(_ family: String, from: CGRect? = nil, text: String = "") { stageTab = .overview; stage = Stage(family: family, from: from, text: text) }
+    func faceNames(_ families: Set<String>) -> [String] { families.flatMap(faces).map(\.psName) }
     func reveal(_ path: String) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
 
     func prefer(_ path: String) { run { try await $0.prefer(file: path); return "Wird künftig bevorzugt" } }
@@ -328,6 +422,16 @@ final class AppModel {
                             choices: [("Zurücksetzen", true, { self.run { self.text(try await $0.reset()) } })])
     }
     func edit(_ work: @escaping @Sendable (FontStore) throws -> Void) { run { try await $0.edit(work); return "Gespeichert" } }
+    /// Aus dem zarten Ordner heraus: anlegen und gleich Schriften aussuchen
+    func createSet(named name: String) {
+        run { m in
+            let id = try await m.edit { try $0.createSet(name, parent: nil, rule: nil) }
+            // Gleich öffnen, das übrige Auffrischen folgt danach
+            self.catalog = await m.catalog
+            self.section = .set(id)
+            return "Set angelegt"
+        }
+    }
     func createSet(_ name: String, parent: Int64?, rule: String) {
         run { m in
             let r = rule.trimmingCharacters(in: .whitespaces).isEmpty ? nil : try await m.parse(rule)
@@ -353,7 +457,22 @@ final class AppModel {
             return nil
         }
     }
-    func refreshGoogleCatalog() { run { "\(try await $0.refreshGoogleCatalog().families.count) Familien im Google-Katalog" } }
+    /// Prüft den Schlüssel bei Google und legt ihn in den Schlüsselbund. Eine Meldung nur bei Fehlern
+    func connectGoogle(_ key: String) async -> String? {
+        guard let manager else { return "Keine Datenbank" }
+        do { let c = try await manager.connectGoogle(key: key); googleVersion += 1; message = "Google Fonts verbunden, \(c.families.count.formatted()) Familien"; return nil }
+        catch { return error.localizedDescription }
+    }
+    /// Liegt schon ein Google-Bestand im Ordner der App, der noch nicht zur Bibliothek gehört?
+    var unusedGoogleFolder: String? {
+        guard let p = manager?.googleFolder, !roots.contains(where: { $0.kind == .google }), FileManager.default.fileExists(atPath: p) else { return nil }
+        return p
+    }
+    func addGoogleFolder() {
+        guard let p = unusedGoogleFolder else { return }
+        run { try await $0.addFolder(p, kind: .google); await self.refresh(); await self.sync(); return nil }
+    }
+    func refreshGoogleCatalog() { run { let n = try await $0.refreshGoogleCatalog().families.count; self.googleVersion += 1; return "\(n.formatted()) Familien im Google-Katalog" } }
 
     func openAdobeFonts(_ text: String = "") { NSWorkspace.shared.open(FontManager.adobeFontsPage(searching: text)) }
     func connect(_ kind: RootKind) {

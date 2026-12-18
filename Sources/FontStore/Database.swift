@@ -108,6 +108,17 @@ public final class FontStore: Sendable {
             """)
             for t in ["favorite", "active_folder", "folder_excluded"] { try Self.createUndoTriggers(db, t) }
         }
+        m.registerMigration("v5") { db in
+            // Formmerkmale (F13). Hängen am Schnitt der Datei: Ändert sie sich, entsteht der Schnitt neu und wird neu gemessen.
+            try db.execute(sql: """
+            CREATE TABLE face_form(faceId INTEGER PRIMARY KEY REFERENCES face(id) ON DELETE CASCADE, version INTEGER NOT NULL, form TEXT NOT NULL,
+              xHeight REAL, stem REAL, contrast REAL, width REAL, serif REAL, slab REAL, note TEXT, features TEXT NOT NULL, weight INTEGER);
+            """)
+        }
+        m.registerMigration("v6") { db in
+            // Type-Foundry (Hersteller / Designer) für Farbgruppierung und Details. NULL heißt noch nicht ausgelesen.
+            try db.execute(sql: "ALTER TABLE face ADD COLUMN foundry TEXT")
+        }
         try m.migrate(db)
     }
 

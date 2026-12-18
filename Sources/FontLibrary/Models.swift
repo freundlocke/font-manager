@@ -24,6 +24,14 @@ public struct FaceInfo: Codable, Hashable, Sendable {
     public var isMonospaced: Bool
     public var glyphCount: Int
     public var axes: [String]
+    public var foundry: String
+
+    public init(index: Int, postScriptName: String, family: String, style: String, fullName: String, version: String,
+                weightClass: Int, isItalic: Bool, isMonospaced: Bool, glyphCount: Int, axes: [String], foundry: String = "") {
+        self.index = index; self.postScriptName = postScriptName; self.family = family; self.style = style
+        self.fullName = fullName; self.version = version; self.weightClass = weightClass; self.isItalic = isItalic
+        self.isMonospaced = isMonospaced; self.glyphCount = glyphCount; self.axes = axes; self.foundry = foundry
+    }
 }
 
 public struct ScannedFile: Hashable, Sendable {

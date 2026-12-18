@@ -41,10 +41,33 @@ extension FontManager {
         return c
     }
 
+    /// Prüft einen neuen Schlüssel, indem damit der Katalog geladen wird. Erst wenn das klappt, kommt er in den Schlüsselbund.
+    @discardableResult
+    public func connectGoogle(key: String, save: @Sendable (String) throws -> Void = GoogleFonts.saveKey, fetch: GoogleFonts.Fetch = GoogleFonts.liveFetch) async throws -> GoogleFonts.Catalog {
+        let k = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !k.isEmpty else { throw GoogleFonts.MissingKey() }
+        let c = try await refreshGoogleCatalog(key: k, fetch: fetch)
+        try save(k)
+        return c
+    }
+
+    /// Stand aller Familien des Katalogs auf einmal, für die Liste
+    public func googleStates(_ c: GoogleFonts.Catalog) throws -> [String: GoogleState] {
+        let rows = try store.db.read { try Row.fetchAll($0, sql: "SELECT DISTINCT family, version FROM google_download") }
+        let have = Dictionary(grouping: rows) { $0["family"] as String }.mapValues { $0.map { $0["version"] as String } }
+        let present = Set(catalog.faces.lazy.filter { $0.kind == .google && $0.usable }.map(\.family))
+        var out: [String: GoogleState] = [:]
+        for f in c.families {
+            if let h = have[f.family] { out[f.family] = h.contains(f.version) ? .present(version: f.version) : .updateAvailable(have: h.max { $0.compare($1, options: .numeric) == .orderedAscending }!, new: f.version) }
+            else if present.contains(f.family) { out[f.family] = .present(version: nil) }
+        }
+        return out
+    }
+
     public func googleState(_ f: GoogleFonts.Family) throws -> GoogleState {
         let have = try store.db.read { try String.fetchAll($0, sql: "SELECT DISTINCT version FROM google_download WHERE family=?", arguments: [f.family]) }
         if !have.isEmpty {
-            return have.contains(f.version) ? .present(version: f.version) : .updateAvailable(have: have.sorted().last!, new: f.version)
+            return have.contains(f.version) ? .present(version: f.version) : .updateAvailable(have: have.max { $0.compare($1, options: .numeric) == .orderedAscending }!, new: f.version)
         }
         let present = catalog.faces(for: .family(f.family)).contains { $0.kind == .google && $0.usable }
         return present ? .present(version: nil) : .notLoaded

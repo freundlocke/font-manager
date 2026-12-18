@@ -1,6 +1,6 @@
 import FontActivation
 import FontLibrary
-import FontSources
+@testable import FontSources
 import FontStore
 import Foundation
 import Testing
@@ -124,5 +124,40 @@ import Testing
             let d = try Data(contentsOf: bin.appending(path: name))
             #expect(d.range(of: Data("AIza".utf8)) == nil)
         }
+    }
+
+    @Test("Schlüssel kommt erst nach erfolgreicher Prüfung in den Schlüsselbund")
+    func connect() async throws {
+        let s = try Sandbox(copy: nil), net = Net(), saved = Saved()
+        let m = try FontManager(databasePath: s.dir.appending(path: "db.sqlite").path, system: FakeFontSystem())
+        net.offline = true
+        await #expect(throws: URLError.self) { try await m.connectGoogle(key: "abc", save: saved.save, fetch: net.fetch) }
+        #expect(saved.keys.isEmpty && m.googleCatalog() == nil)
+        net.offline = false
+        try await m.connectGoogle(key: "  abc\n", save: saved.save, fetch: net.fetch)
+        #expect(saved.keys == ["abc"] && m.googleCatalog()?.families.count == 2)
+        #expect(net.calls.last?.query?.contains("key=abc") == true)
+    }
+    final class Saved: @unchecked Sendable { var keys: [String] = []; var save: @Sendable (String) throws -> Void { { [self] k in keys.append(k) } } }
+
+    @Test("Stand aller Familien auf einmal stimmt mit dem einzelnen überein")
+    func states() async throws {
+        let (s, _, m, net) = try await Self.setup()
+        defer { withExtendedLifetime(s) {} }
+        try await m.downloadGoogle("ZZ Alpha", fetch: net.fetch)
+        for v in ["v1", "v10"] {
+            net.version = v
+            let c = try await m.refreshGoogleCatalog(key: "test", fetch: net.fetch), all = try await m.googleStates(c)
+            for f in c.families { #expect(try await m.googleState(f) == all[f.family] ?? .notLoaded) }
+        }
+    }
+
+    @Test("Fehler von Google werden verständlich; Dateien nur von Googles Schriftserver")
+    func errors() {
+        let body = Data(#"{"error":{"code":400,"details":[{"reason":"API_KEY_INVALID"},{"locale":"en"}]}}"#.utf8)
+        #expect(GoogleFonts.ServerError(status: 400, body: body).localizedDescription.contains("kennt diesen Schlüssel nicht"))
+        #expect(GoogleFonts.ServerError(status: 500, body: Data()).localizedDescription.contains("500"))
+        #expect(GoogleFonts.fileURL("http://fonts.gstatic.com/s/a.ttf")?.absoluteString == "https://fonts.gstatic.com/s/a.ttf")
+        #expect(GoogleFonts.fileURL("https://example.com/a.ttf") == nil)
     }
 }

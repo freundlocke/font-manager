@@ -38,6 +38,16 @@ public struct FontHandle: @unchecked Sendable {
 
 // MARK: F6 Glyphen
 
+public enum GlyphCategory: String, CaseIterable, Sendable, Hashable {
+    case all = "Alle"
+    case uppercase = "Großbuchstaben"
+    case lowercase = "Kleinbuchstaben"
+    case digits = "Ziffern"
+    case punctuation = "Zeichensetzung"
+    case symbols = "Symbole"
+    case unencoded = "Ohne Unicode"
+}
+
 public struct Glyph: Sendable, Hashable, Identifiable {
     public var id: UInt16
     public var name: String
@@ -45,6 +55,19 @@ public struct Glyph: Sendable, Hashable, Identifiable {
     public var unicodes: [UInt32]
     public var character: String? { unicodes.first.flatMap(Unicode.Scalar.init).map { String($0) } }
     public var unicodeText: String? { unicodes.first.map { String(format: "U+%04X", $0) } }
+
+    /// Art des Zeichens für den Filter in der Glyphenübersicht.
+    public var category: GlyphCategory {
+        guard let first = unicodes.first, let scalar = Unicode.Scalar(first) else { return .unencoded }
+        switch scalar.properties.generalCategory {
+        case .uppercaseLetter, .titlecaseLetter: return .uppercase
+        case .lowercaseLetter, .modifierLetter, .otherLetter: return .lowercase
+        case .decimalNumber, .letterNumber, .otherNumber: return .digits
+        case .connectorPunctuation, .dashPunctuation, .openPunctuation, .closePunctuation,
+             .initialPunctuation, .finalPunctuation, .otherPunctuation: return .punctuation
+        default: return .symbols
+        }
+    }
 }
 
 extension FontHandle {
@@ -166,6 +189,12 @@ extension FontHandle {
         }
     }
 
+    /// Aktuelle Achsenwerte, auch die einer benannten Instanz
+    public func variation() -> [String: Double] {
+        let set = CTFontCopyVariation(font) as? [NSNumber: NSNumber] ?? [:]
+        return Dictionary(axes().map { a in (a.tag, set[NSNumber(value: Self.code(a.tag))]?.doubleValue ?? a.standard) }, uniquingKeysWith: { a, _ in a })
+    }
+
     public func instances() -> [Instance] {
         tables.instances.enumerated().map { Instance(name: tables.name($1.nameID) ?? "Instanz \($0 + 1)", axes: $1.coordinates) }
     }
@@ -180,4 +209,43 @@ extension FontHandle {
         "subs": "Tiefgestellt", "sups": "Hochgestellt", "swsh": "Schwungformen", "titl": "Titelsatz", "tnum": "Tabellenziffern",
         "unic": "Unicase", "zero": "Null mit Strich",
     ]
+}
+
+public struct FontMetadataItem: Sendable, Hashable, Identifiable {
+    public var id: String { label }
+    public let label: String
+    public let value: String
+    public let isURL: Bool
+}
+
+extension FontHandle {
+    /// Alle verfügbaren Angaben aus den Namenstabellen der Schriftdatei.
+    public func metadata() -> [FontMetadataItem] {
+        let t = tables
+        func ct(_ key: CFString) -> String? {
+            (CTFontCopyName(font, key) as String?)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let pairs: [(String, String?, Bool)] = [
+            ("Copyright", ct(kCTFontCopyrightNameKey), false),
+            ("Designer", ct(kCTFontDesignerNameKey), false),
+            ("Designer-URL", ct(kCTFontDesignerURLNameKey), true),
+            ("Schriftfamilie", ct(kCTFontFamilyNameKey), false),
+            ("Schnitt-Familie", ct(kCTFontSubFamilyNameKey), false),
+            ("Vollständiger Name", ct(kCTFontFullNameKey), false),
+            ("Lizenz", ct(kCTFontLicenseNameKey), false),
+            ("Lizenz-URL", ct(kCTFontLicenseURLNameKey), true),
+            ("Hersteller (Foundry)", ct(kCTFontManufacturerNameKey), false),
+            ("Hersteller-URL", ct(kCTFontVendorURLNameKey), true),
+            ("PostScript-Name", ct(kCTFontPostScriptNameKey), false),
+            ("Bevorzugte Familie", t.name(16)?.trimmingCharacters(in: .whitespacesAndNewlines), false),
+            ("Bevorzugter Schnitt", t.name(17)?.trimmingCharacters(in: .whitespacesAndNewlines), false),
+            ("Version", ct(kCTFontVersionNameKey), false),
+            ("Markenzeichen", ct(kCTFontTrademarkNameKey), false),
+            ("Beschreibung", ct(kCTFontDescriptionNameKey), false),
+        ]
+        return pairs.compactMap { label, raw, url in
+            guard let v = raw, !v.isEmpty else { return nil }
+            return FontMetadataItem(label: label, value: v, isURL: url)
+        }
+    }
 }

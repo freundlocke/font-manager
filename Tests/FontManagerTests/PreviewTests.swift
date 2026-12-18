@@ -112,4 +112,17 @@ func pixels(_ i: CGImage) -> Data { i.dataProvider!.data! as Data }
         _ = TextLayout(try font("ZZFeature-Regular.ttf")).render(LayoutTemplate.all[1])
         #expect(CoreTextFontSystem().activePath(for: "ZZFeature-Regular") == nil)
     }
+
+    @Test("Glyphen-Kategorien und Datei-Metadaten")
+    func categoriesAndMetadata() throws {
+        let f = try font("ZZFeature-Regular.ttf")
+        let glyphs = f.glyphs()
+        #expect(glyphs.contains { $0.character == "A" && $0.category == .uppercase })
+        #expect(glyphs.contains { $0.character == "a" && $0.category == .lowercase })
+        #expect(glyphs.contains { $0.character == "1" && $0.category == .digits })
+        #expect(glyphs.contains { $0.name == "a.sc" && $0.category == .unencoded })
+        let meta = f.metadata()
+        #expect(meta.contains { $0.label == "PostScript-Name" && $0.value == "ZZFeature-Regular" })
+        #expect(meta.contains { $0.label == "Schriftfamilie" && $0.value == "ZZ Feature" })
+    }
 }

@@ -1,3 +1,4 @@
+import FontAnalysis
 import FontLibrary
 import Foundation
 import GRDB
@@ -28,6 +29,9 @@ public struct CatalogFace: Sendable, Identifiable {
     public var usable: Bool
     public var psName: String, family: String, style: String, fullName: String, version: FontVersion
     public var weight: Int, italic: Bool, mono: Bool, glyphs: Int, axes: [String]
+    public var foundry: String
+    /// Gemessene Form; nil, solange die Analyse den Schnitt noch nicht erreicht hat
+    public var form: FaceForm?
     let haystack: [UInt8], foldedFamily: [UInt8]
 }
 
@@ -40,11 +44,14 @@ public struct Catalog: Sendable {
     public private(set) var members: [Int64: [FontKey]] = [:]
     public private(set) var byFamily: [String: [Int]] = [:]
     public private(set) var byName: [String: [Int]] = [:]
+    /// Form je Familie
+    public private(set) var forms: [String: FaceForm] = [:]
     /// PostScript-Namen der Schnitte mit Herz
     public private(set) var favorites: Set<String> = []
     /// Pfade aller Dateien, die gerade im System aktiv sind; wird von der Aktivierung gesetzt
     public var activePaths: Set<String> = []
     private var tagIDs: [String: Int64] = [:]
+    private var styleCount: [String: Int] = [:]
 
     public init() {}
 
@@ -63,9 +70,10 @@ public struct Catalog: Sendable {
 
     init(_ db: Database) throws {
         let rows = try Row.fetchCursor(db, sql: """
-        SELECT face.id, fileId, idx, file.path, rootId, kind, format, sha256, status, available, paused, psName, family, style, fullName, version, weight, italic, mono, glyphs, axes
-        FROM face JOIN file ON file.id=fileId JOIN root ON root.id=rootId
-        WHERE status<>'missing' AND paused=0 ORDER BY family COLLATE NOCASE, weight, italic, psName, file.path
+        SELECT face.id, fileId, idx, file.path, rootId, kind, format, sha256, status, available, paused, psName, family, style, fullName, face.version, COALESCE(m.weight, face.weight), italic, mono, glyphs, axes,
+          form, xHeight, stem, contrast, width, serif, slab, note, features, m.weight, COALESCE(face.foundry, '')
+        FROM face JOIN file ON file.id=fileId JOIN root ON root.id=rootId LEFT JOIN face_form m ON m.faceId=face.id
+        WHERE status<>'missing' AND paused=0 ORDER BY family COLLATE NOCASE, 17, italic, psName, file.path
         """)
         while let r = try rows.next() {
             let status: FileStatus = r[8], available: Bool = r[9]
@@ -77,9 +85,30 @@ public struct Catalog: Sendable {
                 id: r[0], fileId: r[1], index: r[2], path: r[3], root: r[4], kind: r[5], format: r[6], sha256: r[7],
                 usable: status == .ok && available, psName: ps, family: family, style: style, fullName: full,
                 version: FontVersion(r[15]), weight: r[16], italic: r[17], mono: r[18], glyphs: r[19],
-                axes: axes.split(separator: " ").map(String.init), haystack: Array(Self.fold("\(family) \(style) \(ps) \(full)").utf8), foldedFamily: Array(Self.fold(family).utf8)))
+                axes: axes.split(separator: " ").map(String.init), foundry: r[31], form: Self.form(r), haystack: Array(Self.fold("\(family) \(style) \(ps) \(full)").utf8), foldedFamily: Array(Self.fold(family).utf8)))
+        }
+        for (name, list) in byFamily {
+            let all = list.map { faces[$0] }
+            forms[name] = Self.leading(all)
+            styleCount[name] = Set(all.filter { !$0.format.isWebFont }.map(\.psName)).count
         }
         try loadTagsAndSets(db)
+    }
+
+    private static func form(_ r: Row) -> FaceForm? {
+        guard let f: String = r[21] else { return nil }
+        let x: Double? = r[22]
+        let features: String = r[29]
+        return FaceForm(form: FontForm(rawValue: f) ?? .unclear,
+                        metrics: x.map { FaceMetrics(xHeight: $0, stem: r[23], contrast: r[24], width: r[25], serif: r[26], slab: r[27]) },
+                        note: r[28], features: features.split(separator: " ").map(String.init), weight: r[30])
+    }
+
+    /// Eine Familie hat eine Form. Es zählt der Schnitt mit normaler Strichstärke, denn an ganz feinen und ganz fetten lassen sich Serifen schlecht messen.
+    private static func leading(_ faces: [CatalogFace]) -> FaceForm? {
+        let all = faces.filter { $0.form != nil }
+        func score(_ f: CatalogFace) -> Double { (f.form?.metrics.map { abs($0.stem - 0.13) } ?? 1) + (f.italic ? 0.5 : 0) }
+        return all.min { score($0) < score($1) }?.form
     }
 
     /// Nur Tags und Sets neu lesen. Geht schnell, weil die Schriften selbst unverändert bleiben.
@@ -178,6 +207,10 @@ public struct Catalog: Sendable {
         case .monospaced: f.mono
         case .favorite: favorites.contains(f.psName)
         case .weight(let a, let b): f.weight >= a && f.weight <= b
+        case .form(let x): forms[f.family]?.form == x
+        case .trait(let t): f.form?.traits.contains(t) ?? false
+        case .feature(let t): f.form?.features.contains(t) ?? false
+        case .styles(let a, let b): (a...max(a, b)).contains(styleCount[f.family] ?? 0)
         }
     }
 }
