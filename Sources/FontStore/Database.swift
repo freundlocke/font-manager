@@ -37,7 +37,10 @@ public final class FontStore: Sendable {
 
     /// Tabellen, deren Änderungen sich rückgängig machen lassen.
     static let undoable = ["tag", "tag_assignment", "font_set", "set_member", "activation_reason", "active_set",
-                           "disabled_installed", "font_setting", "preferred_file", "set_excluded"]
+                           "disabled_installed", "font_setting", "preferred_file", "set_excluded",
+                           "favorite", "active_folder", "folder_excluded"]
+    /// Erst nach v1 dazugekommen, mit eigener Migration
+    private static let later: Set = ["set_excluded", "favorite", "active_folder", "folder_excluded"]
 
     public init(path: String? = nil) throws {
         var config = Configuration()
@@ -78,7 +81,7 @@ public final class FontStore: Sendable {
             CREATE TABLE action(id INTEGER PRIMARY KEY, date REAL NOT NULL, actor TEXT NOT NULL, title TEXT NOT NULL, undone INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE undo_log(seq INTEGER PRIMARY KEY, actionId INTEGER NOT NULL REFERENCES action(id) ON DELETE CASCADE, sql TEXT NOT NULL);
             """)
-            for t in Self.undoable where t != "set_excluded" { try Self.createUndoTriggers(db, t) }
+            for t in Self.undoable where !Self.later.contains(t) { try Self.createUndoTriggers(db, t) }
         }
         m.registerMigration("v2") { db in
             // Aus einem aktiven Set einzeln ausgeschaltete Dateien. Ohne diese Liste schaltete die nächste Änderung sie wieder ein.
@@ -95,6 +98,15 @@ public final class FontStore: Sendable {
               variable INTEGER NOT NULL, date REAL NOT NULL);
             CREATE INDEX google_download_family ON google_download(family);
             """)
+        }
+        m.registerMigration("v4") { db in
+            // Favoriten hängen wie Tags am PostScript-Namen. Ordnerschalter hängen am Pfad, denn gemeint ist der Ordner im Finder.
+            try db.execute(sql: """
+            CREATE TABLE favorite(psName TEXT NOT NULL UNIQUE);
+            CREATE TABLE active_folder(path TEXT NOT NULL UNIQUE, scope TEXT NOT NULL);
+            CREATE TABLE folder_excluded(folder TEXT NOT NULL, fileId INTEGER NOT NULL REFERENCES file(id) ON DELETE CASCADE, UNIQUE(folder, fileId));
+            """)
+            for t in ["favorite", "active_folder", "folder_excluded"] { try Self.createUndoTriggers(db, t) }
         }
         try m.migrate(db)
     }

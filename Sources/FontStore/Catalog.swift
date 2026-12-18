@@ -40,6 +40,8 @@ public struct Catalog: Sendable {
     public private(set) var members: [Int64: [FontKey]] = [:]
     public private(set) var byFamily: [String: [Int]] = [:]
     public private(set) var byName: [String: [Int]] = [:]
+    /// PostScript-Namen der Schnitte mit Herz
+    public private(set) var favorites: Set<String> = []
     /// Pfade aller Dateien, die gerade im System aktiv sind; wird von der Aktivierung gesetzt
     public var activePaths: Set<String> = []
     private var tagIDs: [String: Int64] = [:]
@@ -84,6 +86,7 @@ public struct Catalog: Sendable {
     mutating func loadTagsAndSets(_ db: Database) throws {
         assignments = [:]
         members = [:]
+        favorites = Set(try String.fetchAll(db, sql: "SELECT psName FROM favorite"))
         tags = try Tag.fetchAll(db, sql: "SELECT id, name, grp FROM tag ORDER BY grp, name COLLATE NOCASE")
         tagIDs = Dictionary(uniqueKeysWithValues: tags.map { (Self.nameKey($0.name), $0.id) })
         sets = try FontSet.fetchAll(db, sql: "SELECT * FROM font_set ORDER BY position, name COLLATE NOCASE")
@@ -173,6 +176,7 @@ public struct Catalog: Sendable {
         case .kind(let k): f.kind == k
         case .italic: f.italic
         case .monospaced: f.mono
+        case .favorite: favorites.contains(f.psName)
         case .weight(let a, let b): f.weight >= a && f.weight <= b
         }
     }

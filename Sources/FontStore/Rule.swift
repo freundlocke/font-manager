@@ -18,6 +18,7 @@ public indirect enum Rule: Codable, Hashable, Sendable {
     case kind(RootKind)
     case italic
     case monospaced
+    case favorite
     case weight(Int, Int)
 
     /// Sets, auf die sich die Regel bezieht. Damit lassen sich Kreise verhindern.
@@ -34,7 +35,7 @@ public indirect enum Rule: Codable, Hashable, Sendable {
 public struct RuleSyntaxError: LocalizedError { public let errorDescription: String? }
 
 /// Liest Filter in Textform, zum Beispiel: `tag:"Kunde A" UND tag:elegant, NICHT tag:trial`
-/// Felder: tag, familie, format, achse, ordner, set, quelle, gewicht (300-500), ist (variabel, aktiv, kursiv, mono)
+/// Felder: tag, familie, format, achse, ordner, set, quelle, gewicht (300-500), ist (variabel, aktiv, kursiv, mono, favorit)
 /// Verknüpfung: UND (auch Leerzeichen oder Komma), ODER, NICHT (auch -), Klammern
 public struct RuleParser {
     private enum Token: Equatable { case word(String), open, close, and, or, not }
@@ -138,6 +139,7 @@ public struct RuleParser {
             case "aktiv", "active": return .active
             case "kursiv", "italic": return .italic
             case "mono": return .monospaced
+            case "favorit", "favorite": return .favorite
             default: throw RuleSyntaxError(errorDescription: "Unbekannt: ist:\(value)")
             }
         default: return .text(w)

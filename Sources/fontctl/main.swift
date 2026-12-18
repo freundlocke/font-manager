@@ -15,12 +15,15 @@ Bibliothek   ordner | ordner-dazu <pfad> [own|google] | ordner-weg <nr> | pause 
              sync | beobachten | probleme | status | adobe (Abgleich mit der Systemliste) | adobe-seite [suchtext] (öffnet Adobe Fonts)
 Google       google-katalog (lädt den Katalog neu) | google [suchtext] | google-laden <familie> [--statisch] [--an] [--dauerhaft]
 Suche        suche <filter>          z. B.  suche 'tag:"Kunde A" UND tag:elegant, NICHT tag:trial'
-             Felder: tag familie format achse ordner set quelle gewicht:300-500 ist:variabel|aktiv|kursiv|mono
+             Felder: tag familie format achse ordner set quelle gewicht:300-500 ist:variabel|aktiv|kursiv|mono|favorit
 Aktivieren   an <filter> [--dauerhaft] [--ersetzen|--auslassen] [--ja]      aus <filter>
              datei-an <pfad> [--dauerhaft] [--ersetzen]    bevorzugen <pfad>    notausgang
 Tags         tags | tag <name> <filter> [--gruppe g] | tag-weg <name> <filter> | tag-name <alt> <neu> | tag-loeschen <name>
 Sets         sets | set-neu <name> [--in nr] [--regel filter] | set-dazu <nr> <filter> | set-raus <nr> <filter>
              set-an <nr> [--dauerhaft] [--ersetzen|--auslassen] [--ja] | set-aus <nr> | set-nach <nr> <nr|oben> | set-loeschen <nr>
+Favoriten    favorit <filter> | favorit-weg <filter>
+Ordner       ordnerbaum | schalter | verzeichnis-an <pfad> [--dauerhaft] [--ersetzen|--auslassen] [--ja] | verzeichnis-aus <pfad>
+             Ein eingeschalteter Ordner aktiviert auch neue Dateien darin, solange die App läuft.
 Duplikate    duplikate | verwandt | entfernen <pfad>… (zeigt nur an) | entfernen <pfad>… --papierkorb
 Vorschau     glyphen <schnitt> [suche] | svg <schnitt> <zeichen|glyphenname> | opentype <schnitt>
              setzen <schnitt> <vorlage> <bild.png> [--groesse n] [--breite n] [--fkt onum=1] [--achse wght=700] [--text …]
@@ -198,6 +201,21 @@ do {
     case "set-loeschen": let id = number(0); try await m.edit { try $0.deleteSet(id) }
     case "set-an": show(try await m.activateSet(number(0), scope: scope, conflicts: policy, confirmed: yes))
     case "set-aus": show(try await m.deactivateSet(number(0)))
+    case "favorit", "favorit-weg":
+        let names = Set(catalog.match(try await m.parse(args.joined(separator: " "))).map(\.psName)).sorted()
+        guard !names.isEmpty else { fail("Nichts gefunden") }
+        let on = command == "favorit"
+        try await m.edit { try $0.setFavorite(names, on) }
+        print("\(names.count) Schnitte")
+    case "ordnerbaum":
+        func show(_ n: FolderNode, _ depth: Int) {
+            print(String(repeating: "  ", count: depth) + "\(n.name) (\(n.families))")
+            for c in n.children { show(c, depth + 1) }
+        }
+        for n in catalog.folderTree(try m.store.roots()) { show(n, 0) }
+    case "schalter": for (p, s) in try await m.folderSwitches().sorted(by: { $0.key < $1.key }) { print(s.rawValue, p, separator: "\t") }
+    case "verzeichnis-an": show(try await m.activateFolder(FolderScanner.canonicalPath(arg(0, "Pfad")) ?? args[0], scope: scope, conflicts: policy, confirmed: yes))
+    case "verzeichnis-aus": show(try await m.deactivateFolder(FolderScanner.canonicalPath(arg(0, "Pfad")) ?? args[0]))
     case "duplikate":
         let g = try await m.duplicates()
         for x in g { print(x.family, "\(x.paths.count)×", "\(x.size) Byte"); x.paths.forEach { print("   \($0)") } }

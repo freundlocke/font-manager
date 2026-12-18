@@ -5,9 +5,9 @@ import Foundation
 import GRDB
 
 public enum Reason: Sendable, Equatable {
-    case manual, set(Int64), document(String), assistant
-    var kind: String { switch self { case .manual: "manual"; case .set: "set"; case .document: "document"; case .assistant: "assistant" } }
-    var ref: String { switch self { case .set(let i): String(i); case .document(let p): p; default: "" } }
+    case manual, set(Int64), folder(String), document(String), assistant
+    var kind: String { switch self { case .manual: "manual"; case .set: "set"; case .folder: "folder"; case .document: "document"; case .assistant: "assistant" } }
+    var ref: String { switch self { case .set(let i): String(i); case .folder(let p), .document(let p): p; default: "" } }
 }
 
 public struct VersionConflict: Sendable, Equatable {
@@ -42,17 +42,19 @@ extension FontManager {
     // MARK: Auswahl
 
     /// Wählt zu Familien und Schnitten die Dateien aus. Je PostScript-Name genau eine: erst die bevorzugte, dann die höchste Version.
-    public func chooseFiles(_ keys: [FontKey]) throws -> [CatalogFace] {
-        let preferred = try store.db.read { db in
+    public func chooseFiles(_ keys: [FontKey]) throws -> [CatalogFace] { choose(from: keys.flatMap { catalog.faces(for: $0) }) }
+
+    func choose(from faces: [CatalogFace]) -> [CatalogFace] {
+        let preferred = (try? store.db.read { db in
             try Row.fetchAll(db, sql: "SELECT psName, sha256 FROM preferred_file").reduce(into: [String: String]()) { $0[$1[0]] = $1[1] }
-        }
+        }) ?? [:]
         var wanted: [String: [CatalogFace]] = [:], order: [String] = []
-        for k in keys {
-            for f in catalog.faces(for: k) where f.usable && !f.format.isWebFont && f.kind.isLibrary {
-                if wanted[f.psName] == nil { order.append(f.psName) }
-                wanted[f.psName, default: []].append(f)
-            }
+        for f in faces where f.usable && !f.format.isWebFont && f.kind.isLibrary {
+            if wanted[f.psName] == nil { order.append(f.psName) }
+            wanted[f.psName, default: []].append(f)
         }
+        let ids = Set(faces.map(\.fileId))
+        let namesPerFile = Dictionary(grouping: catalog.faces.filter { ids.contains($0.fileId) }, by: \.fileId).mapValues { $0.map(\.psName) }
         let facesPerFile = Dictionary(grouping: wanted.values.joined(), by: \.fileId).mapValues { Set($0.map(\.psName)).count }
         func better(_ a: CatalogFace, _ b: CatalogFace) -> Bool {
             let pa = preferred[a.psName] == a.sha256 && a.sha256 != nil, pb = preferred[b.psName] == b.sha256 && b.sha256 != nil
@@ -66,7 +68,7 @@ extension FontManager {
         for name in order where !covered.contains(name) {
             guard let best = wanted[name]?.min(by: better), chosen.insert(best.fileId).inserted else { continue }
             files.append(best)
-            for f in catalog.faces where f.fileId == best.fileId { covered.insert(f.psName) }
+            covered.formUnion(namesPerFile[best.fileId] ?? [])
         }
         return files
     }
@@ -114,7 +116,7 @@ extension FontManager {
     }
 
     /// `installed` sind Schriften, die schon im System liegen: Sie werden nur eingeschaltet, nie angemeldet.
-    private func activate(files: [CatalogFace], installed: [CatalogFace], scope: ActivationScope, reason: Reason, conflicts policy: ConflictPolicy,
+    func activate(files: [CatalogFace], installed: [CatalogFace], scope: ActivationScope, reason: Reason, conflicts policy: ConflictPolicy,
                           confirmed: Bool, actor: String) throws -> ActivationResult {
         var summary = ActivationSummary()
         let off = try disabledInstalled()
@@ -154,9 +156,15 @@ extension FontManager {
             try store.db.write { try $0.execute(sql: "INSERT OR IGNORE INTO disabled_installed(path) VALUES(?)", arguments: [p]) }
         }
         let chosen = go + on
-        let title = chosen.count == 1 ? "\(chosen[0].fullName) aktiviert" : "\(chosen.count) Schriften aktiviert"
+        var title = chosen.count == 1 ? "\(chosen[0].fullName) aktiviert" : "\(chosen.count) Schriften aktiviert"
+        if case .folder(let p) = reason { title = "Ordner \((p as NSString).lastPathComponent) eingeschaltet" }
         try store.perform(title, actor: actor) { db in
             for p in replace { try Self.turnOff(db, p, library: self.isLibrary(p)) }
+            // Der Schalter eines Ordners gilt auch für alle Unterordner, frühere Schalter darin verfallen
+            if case .folder(let p) = reason {
+                try Self.clearFolder(db, p)
+                try db.execute(sql: "INSERT INTO active_folder(path, scope) VALUES(?,?)", arguments: [p, scope.rawValue])
+            }
             // Von Hand und dauerhaft: wieder ganz normal an. Sonst nur so lange, wie der Grund besteht.
             let lasting = reason == .manual && scope == .persistent
             if lasting { for p in enable { try db.execute(sql: "DELETE FROM disabled_installed WHERE path=?", arguments: [p]) } }
@@ -189,6 +197,10 @@ extension FontManager {
         try db.execute(sql: """
         INSERT OR IGNORE INTO set_excluded(setId, fileId) SELECT CAST(ref AS INTEGER), fileId FROM activation_reason
         WHERE kind='set' AND fileId=(SELECT id FROM file WHERE path=?)
+        """, arguments: [path])
+        try db.execute(sql: """
+        INSERT OR IGNORE INTO folder_excluded(folder, fileId) SELECT ref, fileId FROM activation_reason
+        WHERE kind='folder' AND fileId=(SELECT id FROM file WHERE path=?)
         """, arguments: [path])
         try db.execute(sql: "DELETE FROM activation_reason WHERE fileId=(SELECT id FROM file WHERE path=?)", arguments: [path])
         if !library {
@@ -354,6 +366,7 @@ extension FontManager {
                 try db.execute(sql: "DELETE FROM active_set WHERE scope='session'")
                 try db.execute(sql: "DELETE FROM registered WHERE scope='session'")
             }
+            try expireFolders()
             try store.setMeta("login", now)
         }
         try reconcile()
@@ -390,7 +403,7 @@ extension FontManager {
         var s = ActivationSummary()
         let off = try disabledInstalled()
         try store.perform("Notausgang: alles zurückgesetzt") { db in
-            for t in ["activation_reason", "active_set", "disabled_installed", "set_excluded"] { try db.execute(sql: "DELETE FROM \(t)") }
+            for t in ["activation_reason", "active_set", "disabled_installed", "set_excluded", "active_folder", "folder_excluded"] { try db.execute(sql: "DELETE FROM \(t)") }
         }
         for p in off {
             do { try system.setEnabled(p, true); s.activated += 1 } catch { s.errors[p] = error.localizedDescription }

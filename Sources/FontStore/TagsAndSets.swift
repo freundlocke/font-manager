@@ -63,6 +63,16 @@ extension FontStore {
         }
     }
 
+    // MARK: Favoriten
+
+    /// Setzt oder entfernt das Herz an einzelnen Schnitten.
+    public func setFavorite(_ names: [String], _ on: Bool, actor: String = "Nutzer") throws {
+        let what = names.count == 1 ? names[0] : "\(names.count) Schnitte"
+        try perform(on ? "\(what) zu Favoriten" : "\(what) aus Favoriten", actor: actor) { db in
+            for n in names { try db.execute(sql: on ? "INSERT OR IGNORE INTO favorite(psName) VALUES(?)" : "DELETE FROM favorite WHERE psName=?", arguments: [n]) }
+        }
+    }
+
     // MARK: Sets
 
     @discardableResult

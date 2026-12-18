@@ -4,7 +4,7 @@ import Foundation
 public struct LibraryExport: Codable, Sendable {
     public struct SetEntry: Codable, Sendable { public var id: Int64, parent: Int64?, name: String, rule: Rule?, members: [FontKey] }
     public struct TagEntry: Codable, Sendable { public var name: String, group: String?, fonts: [FontKey] }
-    public var date: Date, tags: [TagEntry], sets: [SetEntry]
+    public var date: Date, tags: [TagEntry], sets: [SetEntry], favorites: [String]
 }
 
 extension FontManager {
@@ -32,6 +32,7 @@ extension FontManager {
         return try e.encode(LibraryExport(
             date: .now,
             tags: c.tags.map { t in .init(name: t.name, group: t.grp, fonts: c.assignments.filter { $0.value.contains(t.id) }.map(\.key).sorted { $0.key < $1.key }) },
-            sets: c.sets.map { .init(id: $0.id, parent: $0.parentId, name: $0.name, rule: $0.parsedRule, members: c.members[$0.id] ?? []) }))
+            sets: c.sets.map { .init(id: $0.id, parent: $0.parentId, name: $0.name, rule: $0.parsedRule, members: c.members[$0.id] ?? []) },
+            favorites: c.favorites.sorted()))
     }
 }

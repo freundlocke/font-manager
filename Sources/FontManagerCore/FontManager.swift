@@ -69,13 +69,13 @@ public actor FontManager {
     }
 
     /// Ordner mit installierten und Creative-Cloud-Schriften, soweit vorhanden.
-    public func addSystemFolders() throws {
+    public func addSystemFolders(_ kinds: Set<RootKind> = [.installed, .adobe]) throws {
         let home = NSHomeDirectory()
         let candidates: [(String, RootKind)] = [
             (home + "/Library/Fonts", .installed), ("/Library/Fonts", .installed),
             (home + "/Library/Application Support/Adobe/CoreSync/plugins/livetype/.r", .adobe),
         ]
-        for (p, k) in candidates where FileManager.default.fileExists(atPath: p) { try addFolder(p, kind: k) }
+        for (p, k) in candidates where kinds.contains(k) && FileManager.default.fileExists(atPath: p) { try addFolder(p, kind: k) }
     }
 
     /// Vergleicht die Creative-Cloud-Schriften der Bibliothek mit der Systemliste (Abnahme 11.1). Nur lesend.
@@ -101,6 +101,8 @@ public actor FontManager {
     public func removeFolder(_ id: Int64) throws {
         let files = try store.files(root: id)
         for f in files { unregisterIfOurs(f.path) }
+        let root = try store.roots().first { $0.id == id }
+        if let root { try store.db.write { try Self.clearFolder($0, root.path) } }
         try store.removeRoot(id)
         try reload()
         restartWatcherIfNeeded()
@@ -111,6 +113,7 @@ public actor FontManager {
         r.paused = paused
         try store.updateRoot(r)
         try reload()
+        if !paused { try refreshActiveFolders() }
         restartWatcherIfNeeded()
     }
 
@@ -137,8 +140,9 @@ public actor FontManager {
         }
         if !sum.touched.isEmpty { try refreshRegistrations(sum.touched) }
         if sum.hasChanges || availabilityChanged { try reload() } else { try reloadState() }
-        if sum.hasChanges {
+        if sum.hasChanges || availabilityChanged {
             try refreshActiveSets()
+            try refreshActiveFolders()
             // Eine ausgeschaltete Adobe-Schrift, die nach einer Pause zurückkommt, bleibt aus
             if try reconcile().deactivated > 0 { try reloadState() }
         }
@@ -192,6 +196,7 @@ public actor FontManager {
         try reconcile()
         try reloadState()
         try refreshActiveSets()
+        try refreshActiveFolders()
         return undone.map(\.title)
     }
 }
