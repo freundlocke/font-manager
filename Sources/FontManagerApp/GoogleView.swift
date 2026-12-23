@@ -114,7 +114,7 @@ struct GoogleLine: View {
                 Text(category).font(.system(size: 13, weight: .medium)).frame(height: 22)
                 Text(UI.count(family.variants.count, "Schnitt", "Schnitte")).font(.system(size: 12)).foregroundStyle(.secondary)
             }.frame(width: 130, alignment: .leading)
-            ZStack(alignment: .leading) { Color.clear.frame(height: 1); if family.isVariable { VariablePill() } }.frame(width: Columns.variable, alignment: .leading)
+            ZStack(alignment: .leading) { Color.clear.frame(height: 1); if family.isVariable { VariableLabel() } }.frame(width: Columns.variable, alignment: .leading)
             HStack(spacing: 8) {
                 if case .present = state { Switch(label: family.family, on: on) { model.setActive([.family(family.family)], $0) } } else {
                     Button(button, systemImage: "arrow.down") { model.loadGoogle(family.family) }.buttonStyle(FlatButton(size: 30)).disabled(model.busy).help("Laden und bis zum Abmelden aktivieren")

@@ -100,22 +100,22 @@ extension AppModel {
         }
         var failed = 0
         func check(_ what: String, _ ok: Bool, _ note: Any = "") { print(ok ? "✓" : "✗", what, ok ? "" : note); if !ok { failed += 1 } }
-        let defaults = UserDefaults.standard, kept = ["probegroesse", "stoebern.zoom", "stoebern.zeichen"].map { ($0, defaults.object(forKey: $0)) }
-        defaults.set(40.0, forKey: "probegroesse"); defaults.set(TileGrid.standard, forKey: "stoebern.zoom"); defaults.set(2.0, forKey: "stoebern.zeichen")
+        let defaults = UserDefaults.standard, kept = ["probegroesse.kompakt", "stoebern.zoom", "stoebern.zeichen"].map { ($0, defaults.object(forKey: $0)) }
+        defaults.set(20.0, forKey: "probegroesse.kompakt"); defaults.set(TileGrid.standard, forKey: "stoebern.zoom"); defaults.set(2.0, forKey: "stoebern.zeichen")
         try? await Task.sleep(for: .milliseconds(500))
-        let first = rows[0].name, row: CGFloat = 233
+        let first = rows[0].name, row: CGFloat = 225
         func active() -> Int { rows[0].active }
         let a = active()
-        await click(1397, row); check("Schalter in der Zeile", (active() > 0) != (a > 0))
-        await click(1397, row); check("Schalter zurück", (active() > 0) == (a > 0))
+        await click(293, row); check("Schalter in der Zeile", (active() > 0) != (a > 0))
+        await click(293, row); check("Schalter zurück", (active() > 0) == (a > 0))
         check("Schalter wählt nicht aus", selection.isEmpty)
         let h = rows[0].hearts
         demoHover = first
-        await click(1345, row); check("Herz", rows[0].hearts != h)
-        await click(1345, row); check("Herz zurück", rows[0].hearts == h)
+        await click(1402, row); check("Herz", rows[0].hearts != h)
+        await click(1402, row); check("Herz zurück", rows[0].hearts == h)
         demoHover = nil
-        await click(286, row); check("Pfeil klappt auf", openRows == [first])
-        await click(286, row); check("Pfeil klappt zu", openRows.isEmpty)
+        await click(336, row); check("Pfeil klappt auf", openRows == [first])
+        await click(336, row); check("Pfeil klappt zu", openRows.isEmpty)
         await click(640, row); check("Klick wählt aus", selection == [first])
         await scroll(1250, 700, dx: -200); check("Wischen wechselt den Reiter der Schriftübersicht", tab == .text, tab)
         await scroll(1250, 700, dx: 60, dy: -200); check("Schräg rollen wechselt ihn nicht", tab == .text, tab)
@@ -123,18 +123,18 @@ extension AppModel {
         await scroll(1250, 420, dx: 200); check("Zurück wischen", tab == .styles, tab)
         await click(640, row); check("Erneuter Klick schließt", selection.isEmpty)
         await click(640, row); await click(1097, 26); check("Schließen in der Detailspalte", selection.isEmpty)
-        func size() -> Double { defaults.double(forKey: "probegroesse") }
-        await scroll(640, 143, dx: 120); check("Regler folgt dem Trackpad nach rechts", size() > 60, size())
+        func size() -> Double { defaults.double(forKey: "probegroesse.kompakt") }
+        await scroll(640, 143, dx: 120); check("Regler folgt dem Trackpad nach rechts", size() > 45, size())
         let big = size()
         await scroll(640, 143, dx: -80); check("Regler folgt dem Trackpad nach links", size() < big - 20, size())
-        defaults.set(40.0, forKey: "probegroesse")
+        defaults.set(20.0, forKey: "probegroesse.kompakt")
         await click(1373, 143); check("Filter klappen auf", filtersOpen)
         let all = rows.count
         await click(331, 229); check("Filter Serif", filters.count == 1 && rows.count < all && rows.count > 0, filters.map(\.label))
         await click(1373, 143); check("Filter klappen zu", !filtersOpen); filters = []
         view = .compact; check("Liste ist die Ansicht", view == .compact)
-        await click(1397, 230); check("Schalter in der kompakten Liste", (active() > 0) != (a > 0))
-        await click(1397, 230); check("Schalter in der kompakten Liste zurück", (active() > 0) == (a > 0))
+        await click(293, row); check("Schalter in der kompakten Liste", (active() > 0) != (a > 0))
+        await click(293, row); check("Schalter in der kompakten Liste zurück", (active() > 0) == (a > 0))
         await click(1275, 26)
         await key("P", 35); await key("P", 35)
         try? await Task.sleep(for: .milliseconds(500)); check("Suchfeld nimmt Text", search == "PP", search); search = ""
@@ -149,12 +149,15 @@ extension AppModel {
         await scroll(800, 500, dy: -400, flags: .command); check("⌘ und Scrollen zoomt heraus", zoom() < TileGrid.standard, zoom())
         defaults.set(TileGrid.standard, forKey: "stoebern.zoom"); try? await Task.sleep(for: .seconds(1))
         // Das Fenster wandert, die Kacheln bleiben im Fenster an derselben Stelle
-        await scroll(800, 500, dx: -300, dy: -300); await click(800, 500)
+        await scroll(800, 500, dx: -300, dy: -300)
+        // Der erste Punkt kann in die Lücke zwischen zwei Kacheln fallen
+        var tile = CGPoint(x: 800, y: 500)
+        for d in [0.0, 30, 60] { tile = CGPoint(x: 800 + d, y: 500 + d); await click(tile.x, tile.y); if !selection.isEmpty { break } }
         let before = selection, spot = window?.frame.origin ?? .zero
         selection = []; try? await Task.sleep(for: .milliseconds(500))
         for i in 1...10 { window?.setFrameOrigin(NSPoint(x: spot.x - CGFloat(i) * 6, y: spot.y - CGFloat(i) * 4)); try? await Task.sleep(for: .milliseconds(16)) }
         try? await Task.sleep(for: .milliseconds(500))
-        await click(800, 500); check("Kacheln bleiben beim Verschieben am Fenster", !before.isEmpty && selection == before, (before, selection))
+        await click(tile.x, tile.y); check("Kacheln bleiben beim Verschieben am Fenster", !before.isEmpty && selection == before, (before, selection))
         selection = []; window?.setFrameOrigin(spot); try? await Task.sleep(for: .milliseconds(500))
         let z = zoom()
         await scroll(800, 69, dx: 60); check("Regler Zoom folgt dem Trackpad", zoom() > z, zoom())
@@ -201,6 +204,43 @@ extension AppModel {
         _ = try? await manager?.reset()
         (view, tab) = old
         print(failed == 0 ? "Klickprobe bestanden" : "Klickprobe: \(failed) Fehler")
+        NSApp.terminate(nil)
+    }
+
+    /// Die Zeile unter dem Zeiger wird aus der Höhe berechnet. Sie muss dieselbe sein, die ein Klick an dieser Stelle trifft.
+    /// Der echte Zeiger bleibt liegen, dafür wandert das Fenster unter ihm.
+    func pointerTest() async {
+        window?.setContentSize(NSSize(width: 1440, height: 900))
+        NSApp.setActivationPolicy(.regular); NSApp.activate(ignoringOtherApps: true); window?.makeKeyAndOrderFront(nil)
+        (view, section, selection) = (.compact, .all, [])
+        let old = order; order = .name
+        try? await Task.sleep(for: .seconds(1))
+        var failed = 0
+        func send(_ t: NSEvent.EventType, _ y: CGFloat, _ clicks: Int) {
+            guard let w = window, let e = NSEvent.mouseEvent(with: t, location: NSPoint(x: 640, y: w.frame.height - y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                             windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: clicks, pressure: clicks > 0 ? 1 : 0) else { return }
+            NSApp.postEvent(e, atStart: false)
+        }
+        func run(_ what: String) async {
+            try? await Task.sleep(for: .milliseconds(700))
+            var wrong: [String] = []
+            for y in stride(from: CGFloat(215), through: 875, by: 110) {
+                let mouse = NSEvent.mouseLocation
+                if let w = window { w.setFrameOrigin(NSPoint(x: mouse.x - 640, y: mouse.y - w.frame.height + y)) }
+                probesPointer = true
+                for _ in 0..<3 { send(.mouseMoved, y, 0); try? await Task.sleep(for: .milliseconds(60)) }
+                let over = board.hovered; probesPointer = false
+                send(.leftMouseDown, y, 1); try? await Task.sleep(for: .milliseconds(40)); send(.leftMouseUp, y, 1)
+                try? await Task.sleep(for: .milliseconds(450))
+                if selection != (over.map { [$0] } ?? []) { wrong.append("\(Int(y)): \(over ?? "–") statt \(selection.first ?? "–")") }
+                selection = []; try? await Task.sleep(for: .milliseconds(450))
+            }
+            print(wrong.isEmpty ? "✓" : "✗", what, wrong.isEmpty ? "" : wrong); if !wrong.isEmpty { failed += 1 }
+        }
+        await run("Zeile unter dem Zeiger")
+        scrollTarget = rows[min(300, rows.count - 1)].name; await run("gerollt")
+        order = .foundry; scrollTarget = rows[0].name; await run("nach Foundry"); order = old
+        print("Zeigerprobe: \(failed) Fehler")
         NSApp.terminate(nil)
     }
 

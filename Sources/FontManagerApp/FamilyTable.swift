@@ -5,17 +5,81 @@ import FontStore
 import SwiftUI
 
 /// Spalten der Tabelle. Kopf, Familien und Schnitte benutzen dieselben Maße, dadurch steht alles auf einer Achse.
-enum Columns {
-    static let chevron: CGFloat = 24, name: CGFloat = 220, state: CGFloat = 96, button: CGFloat = 28, toggle: CGFloat = 44, gap: CGFloat = 12
-    static let form: CGFloat = 176, weights: CGFloat = 136, variable: CGFloat = 92, count: CGFloat = 96
-    /// Ab dieser Breite passen auch Stil und Strichstärken
-    static let roomy: CGFloat = 980
-    /// Einzug des Inhalts unter dem Namen
-    static let indent: CGFloat = chevron + gap
+/// Links der Schalter, der Pfeil und die Farbe, dann der Name. Rechts vom Namen trennt eine feine Linie jede Spalte.
+struct Columns: Equatable {
+    static let toggle: CGFloat = 38, chevron: CGFloat = 20, chip: CGFloat = 12, variable: CGFloat = 66, count: CGFloat = 58, button: CGFloat = 28, gap: CGFloat = 12
+    /// Abstand zwischen Inhalt und Trennlinie
+    static let pad: CGFloat = 14
+    static let arrow: CGFloat = toggle + gap
+    static let color: CGFloat = arrow + chevron + 6
+    /// Beginn des Namens, vom linken Rand der Zeile
+    static let indent: CGFloat = color + chip + 9
+
+    /// Neben der offenen Schriftübersicht: ohne „Variable“ und ohne Knöpfe, damit die Probe Platz behält. Beides steht dann in der Übersicht und im Kontextmenü
+    var narrow = false
+    static let tight: CGFloat = 860
+
+    var name: CGFloat { narrow ? 168 : 204 }
+    var probe: CGFloat { Self.indent + name + Self.pad * 2 }
+    /// Breite rechts der letzten Linie
+    var actions: CGFloat { narrow ? 0 : Self.button * 2 + 2 + Self.pad }
+    /// Beginn der Spalten, von rechts gemessen
+    var counts: CGFloat { Self.count + (narrow ? 0 : actions + Self.pad) }
+    var axes: CGFloat { counts + Self.pad * 2 + Self.variable }
+    /// Ende der Probe, von rechts gemessen
+    var rest: CGFloat { (narrow ? counts : axes) + Self.pad * 2 }
+
+    /// Die Trennlinien bei gegebener Breite der Zeile
+    func rules(_ width: CGFloat) -> [CGFloat] {
+        let x = [probe - Self.pad, width - rest + Self.pad] + (narrow ? [] : [width - counts - Self.pad, width - actions])
+        return x.map { $0.rounded() + 0.5 }
+    }
 }
 
-/// Breite der Liste, ohne dass sich Zeilen neu zeichnen, wenn sie sich ändert
-@MainActor final class Board { var width: CGFloat = 0 }
+/// Feine senkrechte Linien zwischen den Spalten
+struct ColumnRules: View {
+    let columns: Columns
+    var body: some View {
+        Canvas { c, area in Self.draw(c, area, columns) }.allowsHitTesting(false).accessibilityHidden(true)
+    }
+
+    static func draw(_ c: GraphicsContext, _ area: CGSize, _ columns: Columns) {
+        for x in columns.rules(area.width) { c.fill(Path(CGRect(x: x - 0.5, y: 0, width: 1, height: area.height)), with: .color(.primary.opacity(0.09))) }
+    }
+}
+
+/// Merkt sich für die ganze Liste, über welcher Zeile der Zeiger steht. Eine eigene Zeigererkennung je Zeile kostete beim Rollen
+/// zwei Drittel der Rechenzeit (18 statt 6 ms je Bild), deshalb wird die Zeile hier aus der Höhe berechnet.
+@MainActor @Observable final class Board {
+    private(set) var hovered: String?
+    /// Breite der Liste, ohne dass sich Zeilen neu zeichnen, wenn sie sich ändert
+    @ObservationIgnored var width: CGFloat = 0
+    /// Wie weit gerollt ist und wo der Zeiger im sichtbaren Teil steht
+    @ObservationIgnored var offset: CGFloat = 0
+    @ObservationIgnored var pointer: CGPoint?
+
+    func update(_ model: AppModel, _ size: Double, top: CGFloat) {
+        let n = pointer.flatMap { p in p.y < top || model.rolling || (model.demo && !model.probesPointer) ? nil : row(at: p.y + offset, model, size) }
+        if n != hovered { hovered = n }
+    }
+
+    /// Zeile in dieser Höhe des Inhalts. Zeilen, Schnitte und Überschriften haben feste Höhen
+    func row(at y: CGFloat, _ model: AppModel, _ size: Double) -> String? {
+        let line = FamilyLine.height(size)
+        guard y >= 0 else { return nil }
+        if model.openRows.isEmpty, model.groupHeads.isEmpty {
+            let i = Int(y / line)
+            return i < model.rows.count ? model.rows[i].name : nil
+        }
+        var from: CGFloat = 0
+        for r in model.rows {
+            if model.groupHeads[r.name] != nil { from += GroupHead.height; if y < from { return nil } }
+            from += line + (model.openRows.contains(r.name) ? CGFloat(model.styles(r.name).count) * FaceLine.height + FamilyLine.below : 0)
+            if y < from { return r.name }
+        }
+        return nil
+    }
+}
 
 struct FamilyTable: View {
     /// Höhe des Kopfs, der über der Liste schwebt
@@ -24,8 +88,10 @@ struct FamilyTable: View {
     @AppStorage("probetext") private var sample = ""
     @AppStorage("probegroesse.kompakt") private var small = 20.0
     @FocusState private var focused: Bool
-    @State private var roomy = true
-    @State private var board = Board()
+    private var board: Board { model.board }
+    @State private var columns = Columns()
+    /// Bis hier verdeckt der schwebende Kopf die Liste
+    private var covered: CGFloat { top + 28 }
     @Environment(\.accessibilityReduceMotion) private var calm
 
     private func move(_ d: Int) -> KeyPress.Result {
@@ -41,42 +107,42 @@ struct FamilyTable: View {
         return .handled
     }
 
-    private func head(_ compact: Bool, _ full: Bool) -> some View {
-        HStack(spacing: Columns.gap) {
-            Color.clear.frame(width: Columns.chevron, height: 1)
-            if compact { Text("Familie").frame(width: Columns.name, alignment: .leading); Text("Probe") } else { Text("Familie") }
-            Spacer()
-            if full {
-                Text("Stil").frame(width: Columns.form, alignment: .leading)
-                Text("Strichstärken").frame(width: Columns.weights, alignment: .leading)
-            }
-            Text("Variable").frame(width: Columns.variable, alignment: .leading)
-            Text("Schnitte").frame(width: Columns.count, alignment: .leading)
-            Color.clear.frame(width: Columns.button * 2 + 2, height: 1)
-            Text("Aktiv").frame(width: Columns.toggle, alignment: .trailing)
+    private var head: some View {
+        HStack(spacing: 0) {
+            Text("Aktiv").frame(width: Columns.indent, alignment: .leading)
+            Text("Familie").frame(width: columns.name + Columns.pad * 2, alignment: .leading)
+            Text("Probe")
+            Spacer(minLength: 0)
+            if !columns.narrow { Text("Variable").frame(width: Columns.variable + Columns.pad * 2, alignment: .leading) }
+            Text("Schnitte").frame(width: Columns.count, alignment: .trailing)
+            if !columns.narrow { Color.clear.frame(width: columns.actions + Columns.pad, height: 1) }
         }
-        .font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary).lineLimit(1).padding(.horizontal, UI.margin).frame(height: 30).accessibilityHidden(true)
+        .font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary).lineLimit(1).frame(height: 28).background(ColumnRules(columns: columns)).padding(.horizontal, UI.margin).accessibilityHidden(true)
     }
 
     var body: some View {
-        let compact = model.view == .compact, full = roomy && !compact
         ScrollViewReader { scroll in
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(model.rows) { row in
                         VStack(spacing: 0) {
                             if let h = model.groupHeads[row.name] { GroupHead(title: h.title, count: h.count) }
-                            FamilyLine(row: row, sample: sample, size: small, compact: compact, full: full, board: board) { focused = true }
+                            FamilyLine(row: row, sample: sample, size: small, columns: columns, board: board) { focused = true }
                         }.id(row.name)
                     }
                 }.padding(.bottom, model.selection.count > 1 ? 80 : 52)
             }
             // Kopf und Spaltennamen schweben als Milchglas über der Liste, wie beim Stöbern. Der weiche Kanteneffekt von macOS kostete beim Rollen dreimal so viel Zeit.
             .safeAreaInset(edge: .top, spacing: 0) {
-                VStack(spacing: 0) { Color.clear.frame(height: top); head(compact, full) }
+                VStack(spacing: 0) { Color.clear.frame(height: top); head }
                     .background(Frost(material: .headerView, over: true)).overlay(alignment: .bottom) { Hairline() }.contentShape(Rectangle())
             }
-            .onScrollPhaseChange { _, p in model.rolling = p != .idle }
+            .onScrollPhaseChange { _, p in model.rolling = p != .idle; board.update(model, small, top: covered) }
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { board.offset = $1 }
+            .onContinuousHover { p in
+                if case .active(let at) = p { board.pointer = at } else { board.pointer = nil }
+                board.update(model, small, top: covered)
+            }
             .focusable().focused($focused).focusEffectDisabled()
             .onKeyPress(.downArrow) { move(1) }
             .onKeyPress(.upArrow) { move(-1) }
@@ -91,158 +157,110 @@ struct FamilyTable: View {
             .onChange(of: model.scrollTarget) { _, n in if let n { scroll.scrollTo(n); model.scrollTarget = nil } }
             .onAppear { model.rolling = false; if let a = model.anchor { scroll.scrollTo(a, anchor: .center) } }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { board.width = $0; roomy = $0 >= Columns.roomy }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { board.width = $0; if columns.narrow != ($0 < Columns.tight) { columns.narrow = $0 < Columns.tight } }
     }
 }
 
 /// Überschrift einer Gruppe, wenn die Liste nach Foundry geordnet ist
 struct GroupHead: View {
+    static let height: CGFloat = 48
     let title: String, count: Int
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(title).font(.system(size: 15, weight: .semibold))
             Text(UI.count(count, "Familie", "Familien")).font(.system(size: 12)).foregroundStyle(.secondary).monospacedDigit()
             Spacer(minLength: 0)
-        }.lineLimit(1).padding(.leading, UI.margin + Columns.indent).padding(.trailing, UI.margin).padding(.top, 22).padding(.bottom, 8)
+        }.lineLimit(1).padding(.leading, UI.margin + Columns.indent).padding(.trailing, UI.margin).padding(.bottom, 8).frame(height: Self.height, alignment: .bottom)
             .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
     }
 }
 
-/// Zeigt auf einen Blick: Diese Familie ist variabel
-struct VariablePill: View {
-    var body: some View {
-        HStack(spacing: 5) { Image(systemName: "slider.horizontal.3").font(.system(size: 10, weight: .semibold)); Text("Variable") }
-            .font(.system(size: 11.5, weight: .medium)).padding(.leading, 8).padding(.trailing, 9).frame(height: 22)
-            .background(Capsule().fill(Color.primary.opacity(0.07))).overlay(Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)).fixedSize()
-    }
+/// Sagt auf einen Blick: Diese Familie ist variabel. Reine Beschriftung, deshalb ohne Fläche und Rand
+struct VariableLabel: View {
+    var body: some View { Text("Variable").font(.system(size: 12)).foregroundStyle(.secondary).fixedSize() }
 }
 
 /// Alles Ruhende einer Zeile, in einem Stück gezeichnet. Als einzelne Ansichten brauchte eine Zeile beim Rollen länger als ein Bild.
 struct RowArt: View {
     @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var scheme
-    let row: FamilyRow, sample: String, size: Double, compact: Bool, full: Bool
+    let row: FamilyRow, sample: String, size: Double, columns: Columns
     /// Unter dem Zeiger liegen echte Knöpfe darüber, dann fehlen ihre gezeichneten Gegenstücke
     let live: Bool, open: Bool
-    /// Wird hochgezählt, sobald die Schriften im Hintergrund geöffnet sind
+    /// Wird hochgezählt, sobald die Schrift im Hintergrund geöffnet ist
     @State private var loaded = 0
-    private static let pill = Text("\(Text(Image(systemName: "slider.horizontal.3")).font(.system(size: 10, weight: .semibold)))  Variable").font(.system(size: 11.5, weight: .medium))
 
     var body: some View {
         let _ = loaded, tone = model.colorMode == .none ? nil : model.tone(row.name).0
         Canvas { c, area in draw(c, area, tone) }
             .task(id: row.name) {
-                let faces = ([row.probe].compactMap { $0 } + (compact ? [] : row.steps)).filter { FontCache.ready($0, 12) == nil && !FontCache.isBroken($0) }
-                guard !faces.isEmpty else { return }
-                await Task.detached(priority: .userInitiated) { for f in faces { _ = FontCache.load(f) } }.value
+                guard let f = row.probe, FontCache.ready(f, 12) == nil, !FontCache.isBroken(f) else { return }
+                await Task.detached(priority: .userInitiated) { _ = FontCache.load(f) }.value
                 loaded += 1
             }
     }
 
+    /// Name, Probe und Zahlen stehen auf einer gemeinsamen Grundlinie, Schalter und Zeichen mittig zur Schrift des Namens.
     private func draw(_ c: GraphicsContext, _ area: CGSize, _ tone: Color?) {
-        let line = FamilyLine.line, mid = compact ? 19 : line / 2, grey = Color.secondary
-        /// Eine Textzeile, senkrecht mittig auf der Linie. Gibt das rechte Ende zurück
-        @discardableResult func put(_ t: Text, _ x: CGFloat, _ width: CGFloat) -> CGFloat {
-            let r = c.resolve(t), s = r.measure(in: CGSize(width: 4000, height: 100)), w = min(s.width, width)
-            if w > 4 { c.draw(r, in: CGRect(x: x, y: mid - s.height / 2, width: w + 0.5, height: s.height + 1)) }
-            return x + w
-        }
-        func pillShape(_ r: CGRect, _ edge: Bool) {
-            c.fill(Path(roundedRect: r, cornerRadius: r.height / 2), with: .color(.primary.opacity(edge ? 0.07 : 0.06)))
-            if edge { c.stroke(Path(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), cornerRadius: r.height / 2), with: .color(.primary.opacity(0.12)), lineWidth: 1) }
-        }
-        func folder(_ id: Int64, _ x: CGFloat) {
-            let t = Palette.folder(id), r = CGRect(x: x, y: mid - 6, width: 15, height: 11.7)
-            c.fill(FolderShape(tab: 0.45, drop: 2.1, radius: 2.2).path(in: r), with: .color(t.back))
-            c.fill(Path(roundedRect: CGRect(x: r.minX, y: r.maxY - 7.2, width: r.width, height: 7.2), cornerRadius: 2), with: .color(t.front))
+        let base = FamilyLine.baseline(size), mid = FamilyLine.middle(size), grey = Color.secondary, width = area.width
+        ColumnRules.draw(c, area, columns)
+        /// Text auf der Grundlinie, zu langer endet mit Auslassungspunkten
+        func put(_ t: Text, _ x: CGFloat, _ room: CGFloat, trailing: Bool = false, fades: Bool = false) {
+            var r = c.resolve(t)
+            let s = r.measure(in: CGSize(width: 8000, height: 2000)), y = base - r.firstBaseline(in: s)
+            guard room > 4 else { return }
+            guard fades, s.width > room else {
+                let w = trailing ? s.width : min(s.width, room)
+                c.draw(r, in: CGRect(x: trailing ? x + room - w : x, y: y, width: w + 0.5, height: s.height + 1))
+                return
+            }
+            // Die Probe läuft weich aus. Der Verlauf liegt in der Textfarbe, eine eigene Ebene wäre beim Rollen teurer
+            r.shading = .linearGradient(Gradient(colors: [.primary, .primary.opacity(0)]), startPoint: CGPoint(x: x + max(room - 36, 0), y: 0), endPoint: CGPoint(x: x + room, y: 0))
+            var d = c
+            d.clip(to: Path(CGRect(x: x - 6, y: 0, width: room + 6, height: area.height)))
+            d.draw(r, in: CGRect(x: x, y: y, width: s.width + 0.5, height: s.height + 1))
         }
 
-        // Von rechts nach links: Schalter, Herz, Schnitte, Variable, Stärken, Stil
-        var right = area.width
         if !live {
-            SwitchArt.draw(c, CGRect(x: right - 38, y: mid - 11, width: 38, height: 22), on: row.active > 0 ? 1 : 0, partial: row.active > 0 && row.active < row.styles ? 1 : 0, fill: UI.active, ink: .white)
-            c.draw(Text("\(Image(systemName: "chevron.right"))").font(.system(size: 11, weight: .semibold)).foregroundStyle(open ? .clear : grey), at: CGPoint(x: Columns.chevron / 2, y: mid))
-            if open { c.draw(Text("\(Image(systemName: "chevron.down"))").font(.system(size: 11, weight: .semibold)).foregroundStyle(grey), at: CGPoint(x: Columns.chevron / 2, y: mid)) }
-            if row.hearts > 0 {
-                let x = right - Columns.toggle - Columns.gap - Columns.button / 2
-                c.draw(Text("\(Image(systemName: "heart.fill"))").font(.system(size: 14, weight: .medium)).foregroundStyle(.primary.opacity(row.hearts >= row.names.count ? 1 : 0.35)), at: CGPoint(x: x, y: mid))
+            SwitchArt.draw(c, CGRect(x: 0, y: mid - 11, width: 38, height: 22), on: row.active > 0 ? 1 : 0, partial: row.active > 0 && row.active < row.styles ? 1 : 0, fill: UI.active, ink: .white)
+            c.draw(Text("\(Image(systemName: open ? "chevron.down" : "chevron.right"))").font(.system(size: 10, weight: .semibold)).foregroundStyle(grey), at: CGPoint(x: Columns.arrow + Columns.chevron / 2, y: mid))
+            if row.hearts > 0, !columns.narrow {
+                c.draw(Text("\(Image(systemName: "heart.fill"))").font(.system(size: 14, weight: .medium)).foregroundStyle(.primary.opacity(row.hearts >= row.names.count ? 1 : 0.35)), at: CGPoint(x: width - Columns.button / 2, y: mid))
             }
         }
-        right -= Columns.toggle + Columns.gap + Columns.button * 2 + 2 + Columns.gap + Columns.count
-        let part = row.active > 0 && row.active < row.styles, main = Font.system(size: 13, weight: .medium), side = Font.system(size: 12)
-        if compact { put(Text(part ? "\(row.active)/\(row.styles)" : "\(row.styles)").font(.system(size: 13)).monospacedDigit().foregroundStyle(grey), right, Columns.count) } else {
-            let x = put(Text("\(row.styles)").font(main).monospacedDigit(), right, Columns.count), more = part ? "\(row.active) aktiv" : row.italics > 0 ? "\(row.italics) kursiv" : ""
-            if !more.isEmpty { put(Text(more).font(side).monospacedDigit().foregroundStyle(grey), x + 7, right + Columns.count - x - 7) }
-        }
-        right -= Columns.gap + Columns.variable
-        if row.isVariable {
-            let r = c.resolve(Self.pill), s = r.measure(in: CGSize(width: 400, height: 50))
-            pillShape(CGRect(x: right, y: mid - 11, width: s.width + 17, height: 22), true)
-            c.draw(r, at: CGPoint(x: right + 8 + s.width / 2, y: mid))
-        } else if !compact { put(Text("–").font(main).foregroundStyle(Color.primary.opacity(0.25)), right, 20) }
-        if full {
-            right -= Columns.gap + Columns.weights
-            let base = mid + 5
-            var x = right
-            for f in row.steps { if let font = FontCache.ready(f, 18) {
-                let r = c.resolve(Text("a").font(Font(font))), s = r.measure(in: CGSize(width: 200, height: 200))
-                c.draw(r, at: CGPoint(x: x, y: base - r.firstBaseline(in: s)), anchor: .topLeading)
-                x += s.width + 7
-            } }
-            right -= Columns.gap + Columns.form
-            let form = row.form.flatMap { $0.form == .unclear ? nil : $0.form.label } ?? "–", end = put(Text(form).font(main), right, Columns.form)
-            if let t = row.form?.traits.first?.label { put(Text(t).font(side).foregroundStyle(grey), end + 7, right + Columns.form - end - 7) }
-        }
+        if let tone { c.fill(Path(roundedRect: CGRect(x: Columns.color, y: mid - 6, width: Columns.chip, height: Columns.chip), cornerRadius: 3.5, style: .continuous), with: .color(tone)) }
+        put(FamilyName.text(row.name).font(.system(size: 13, weight: .medium)), Columns.indent, columns.name)
+        if row.isVariable, !columns.narrow { put(Text("Variable").font(.system(size: 12)).foregroundStyle(grey), width - columns.axes, Columns.variable) }
+        let number = Font.system(size: 15, weight: .semibold).monospacedDigit(), all = Text("\(row.styles)").font(number)
+        put(row.active > 0 && row.active < row.styles ? Text("\(Text("\(row.active)/").font(.system(size: 12, weight: .medium).monospacedDigit()).foregroundStyle(grey))\(all)") : all, width - columns.counts, Columns.count, trailing: true)
 
-        // Von links: Farbe, Name, Herkunft, Tags, Sets
-        var x = Columns.indent
-        let room = compact ? x + Columns.name : right - Columns.gap
-        if let tone { c.fill(Path(roundedRect: CGRect(x: x, y: mid - 6, width: 12, height: 12), cornerRadius: 3.5, style: .continuous), with: .color(tone)); x += 20 }
-        x = put(FamilyName.text(row.name).font(.system(size: compact ? 13 : 13.5, weight: compact ? .medium : .semibold)), x, room - x)
-        if !compact {
-            if row.source != RootKind.own.label, x + 30 < room { x = put(Text(row.source).font(side).foregroundStyle(grey), x + 8, room - x - 8) }
-            for t in row.tags.split(separator: ", ").prefix(3) {
-                let r = c.resolve(Text(t).font(.system(size: 11, weight: .medium)).foregroundStyle(grey)), w = r.measure(in: CGSize(width: 400, height: 50)).width
-                guard x + w + 24 < room else { break }
-                pillShape(CGRect(x: x + 8, y: mid - 9, width: w + 16, height: 18), false)
-                c.draw(r, at: CGPoint(x: x + 16 + w / 2, y: mid))
-                x += w + 24
-            }
-            for id in row.sets.prefix(3) where x + 23 < room { folder(id, x + 8); x += 23 }
-        }
-
-        // Die Probe: in der normalen Liste unter der Zeile über die ganze Breite, in der kompakten zwischen Name und Angaben
-        let text = sample.isEmpty ? FamilyName.split(row.name).0 : sample
-        let box = compact ? CGRect(x: Columns.indent + Columns.name + Columns.gap, y: 0, width: right - Columns.gap * 2 - Columns.indent - Columns.name, height: area.height)
-            : CGRect(x: Columns.indent, y: line + 2, width: area.width - Columns.indent - Columns.toggle - Columns.gap, height: area.height - line - 2)
-        guard box.width > 20 else { return }
-        let font = row.probe.flatMap { FontCache.ready($0, size) }
-        if font == nil, let p = row.probe, !FontCache.isBroken(p) { return }
-        let r = c.resolve(font.map { Text(text).font(Font($0)) } ?? Text(text).font(.system(size: size * 0.6)).foregroundStyle(Color.primary.opacity(0.25))), s = r.measure(in: CGSize(width: 8000, height: 2000))
-        var d = c
-        d.clip(to: Path(box.insetBy(dx: -6, dy: 0)))
-        d.draw(r, in: CGRect(x: box.minX, y: compact ? 4 : box.midY - s.height / 2, width: min(s.width + 0.5, box.width), height: s.height + 1))
+        let text = sample.isEmpty ? FamilyName.split(row.name).0 : sample, room = width - columns.rest - columns.probe
+        if let font = row.probe.flatMap({ FontCache.ready($0, size) }) { put(Text(text).font(Font(font)), columns.probe, room, fades: true) }
+        else if row.probe.map(FontCache.isBroken) ?? true { put(Text(text).font(.system(size: size * 0.6)).foregroundStyle(Color.primary.opacity(0.25)), columns.probe, room) }
     }
 }
 
-/// Eine Familie. In der normalen Liste oben alle Angaben auf einer Linie, darunter die Probe über die ganze Breite; feine Linien trennen die Familien.
+/// Eine Familie: Schalter, Name, Probe und Angaben auf einer Grundlinie.
 /// Was ruht, ist gezeichnet; die Knöpfe entstehen erst unter dem Zeiger. So bleibt das Rollen flüssig.
 struct FamilyLine: View {
     @Environment(AppModel.self) private var model
     let row: FamilyRow
     let sample: String
     let size: Double
-    let compact: Bool
-    /// Mit Stil und Strichstärken
-    let full: Bool
+    let columns: Columns
     let board: Board
     let focus: () -> Void
-    @State private var hovering = false
     @State private var menu = false
     @Environment(\.accessibilityReduceMotion) private var calm
 
-    static let line: CGFloat = 30
-    private var height: CGFloat { compact ? max(38, size * 1.35 + 10) : Self.line + CGFloat(size * 1.35) + 30 }
+    /// Luft unter den aufgeklappten Schnitten
+    static let below: CGFloat = 8
+    static func height(_ size: Double) -> CGFloat { max(40, (size * 1.35 + 12).rounded()) }
+    /// Gemeinsame Grundlinie von Name und Probe. Die Versalien der Probe stehen damit mittig in der Zeile
+    static func baseline(_ size: Double) -> CGFloat { (height(size) / 2 + max(4.5, size * 0.35)).rounded() }
+    /// Mitte von Schalter und Zeichen: mittig zu den Versalien des Namens
+    static func middle(_ size: Double) -> CGFloat { baseline(size) - 4.5 }
+    private var height: CGFloat { Self.height(size) }
 
     private func toggleOpen() {
         withAnimation(calm ? nil : .snappy(duration: 0.2)) { _ = model.openRows.remove(row.name) ?? { model.openRows.insert(row.name); return nil }() }
@@ -252,10 +270,10 @@ struct FamilyLine: View {
     private func click(_ p: CGPoint?) {
         let e = NSApp.currentEvent, m = e?.modifierFlags ?? NSEvent.modifierFlags
         let twice = e.map { [.leftMouseUp, .leftMouseDown].contains($0.type) && $0.clickCount == 2 } ?? false
-        if let p, compact || p.y < Self.line + 16 {
+        if let p {
             // Direkt nach dem Rollen liegen noch keine Knöpfe da, die gezeichneten gelten trotzdem
-            if p.x > board.width - UI.margin - Columns.toggle { toggle(); return }
-            if p.x < UI.margin + Columns.chevron { toggleOpen(); return }
+            if p.x < UI.margin + Columns.toggle + Columns.gap / 2 { toggle(); return }
+            if p.x < UI.margin + Columns.color - 3 { toggleOpen(); return }
         }
         if m.contains(.option) || twice {
             var from: CGRect?
@@ -271,19 +289,19 @@ struct FamilyLine: View {
 
     /// Echte Knöpfe, genau über ihren gezeichneten Gegenstücken
     private func controls(_ open: Bool) -> some View {
-        HStack(spacing: Columns.gap) {
-            Button(action: toggleOpen) { Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).rotationEffect(.degrees(open ? 90 : 0)) }
-                .buttonStyle(FlatButton(shape: .round, quiet: true, size: Columns.chevron)).foregroundStyle(.secondary).help(open ? "Schnitte zuklappen" : "Schnitte aufklappen")
+        HStack(spacing: 0) {
+            Switch(label: row.name, on: row.active > 0, partial: row.active > 0 && row.active < row.styles) { model.setActive([.family(row.name)], $0) }
+                .help(row.active > 0 ? "Deaktivieren" : "Aktivieren, bis zum Abmelden")
+            Button(action: toggleOpen) { Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).rotationEffect(.degrees(open ? 90 : 0)) }
+                .buttonStyle(FlatButton(shape: .round, quiet: true, size: Columns.chevron)).foregroundStyle(.secondary).help(open ? "Schnitte zuklappen" : "Schnitte aufklappen").padding(.leading, Columns.gap)
             Spacer(minLength: 0)
-            HStack(spacing: 2) {
+            if !columns.narrow { HStack(spacing: 2) {
                 Button { menu = true } label: { Image(systemName: "ellipsis").font(.system(size: 13, weight: .medium)) }
                     .buttonStyle(FlatButton(shape: .round, quiet: true, size: Columns.button, inverse: menu)).help("Weitere Aktionen")
                     .popover(isPresented: $menu, arrowEdge: .bottom) { ActionMenu(family: row.name) { menu = false } }
                 HeartButton(names: row.names, what: row.name, size: Columns.button)
-            }
-            Switch(label: row.name, on: row.active > 0, partial: row.active > 0 && row.active < row.styles) { model.setActive([.family(row.name)], $0) }
-                .frame(width: Columns.toggle, alignment: .trailing).help(row.active > 0 ? "Deaktivieren" : "Aktivieren, bis zum Abmelden")
-        }.frame(height: Self.line)
+            } }
+        }.frame(height: 30)
     }
 
     /// Für VoiceOver ist die Zeile ein Knopf mit benannten Aktionen
@@ -291,50 +309,46 @@ struct FamilyLine: View {
         let label = "\(row.name), \(UI.count(row.styles, "Schnitt", "Schnitte")), " + (row.isVariable ? "Variable, " : "") + "\(row.active) aktiv"
         return content.accessibilityElement(children: .ignore).accessibilityLabel(label)
             .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton).accessibilityAction { click(nil) }
-            .accessibilityAction(named: row.active > 0 ? "Deaktivieren" : "Aktivieren", toggle)
-            .accessibilityAction(named: open ? "Schnitte zuklappen" : "Schnitte aufklappen", toggleOpen)
-            .accessibilityAction(named: "Groß ansehen") { model.open(row.name) }
-            .accessibilityAction(named: "Favorit an oder aus") { model.toggleFavorite(row.names) }
+            .accessibilityActions {
+                Button(row.active > 0 ? "Deaktivieren" : "Aktivieren", action: toggle)
+                Button(open ? "Schnitte zuklappen" : "Schnitte aufklappen", action: toggleOpen)
+                Button("Groß ansehen") { model.open(row.name) }
+                Button("Favorit an oder aus") { model.toggleFavorite(row.names) }
+            }
     }
 
     var body: some View {
-        let open = model.openRows.contains(row.name), selected = model.selection.contains(row.name), hover = hovering || menu || model.demoHover == row.name
+        let open = model.openRows.contains(row.name), selected = model.selection.contains(row.name), hover = board.hovered == row.name || menu || model.demoHover == row.name
         VStack(spacing: 0) {
-            spoken(open, selected, RowArt(row: row, sample: sample, size: size, compact: compact, full: full, live: hover, open: open)
-                .frame(height: compact ? height : height - 28)
-                .overlay(alignment: .top) { if hover { controls(open).padding(.top, compact ? 4 : 0) } }
+            spoken(open, selected, RowArt(row: row, sample: sample, size: size, columns: columns, live: hover, open: open)
+                .overlay(alignment: .top) { if hover { controls(open).padding(.top, Self.middle(size) - 15) } }
                 .frame(height: height).padding(.horizontal, UI.margin)
                 .contentShape(Rectangle()).onTapGesture { p in click(p) }
                 // Wie in macOS-Listen: Der Klick, der das Fenster nach vorne holt, wählt auch gleich aus
                 .allowsWindowActivationEvents(true)
                 .background {
-                    RoundedRectangle(cornerRadius: compact ? UI.radius : 16, style: .continuous).fill(selected ? UI.active.opacity(hover ? 0.18 : 0.14) : Color.primary.opacity(hover ? 0.05 : 0))
-                        .padding(.horizontal, 12).padding(.vertical, compact ? 1 : 4)
+                    if selected || hover {
+                        RoundedRectangle(cornerRadius: UI.radius, style: .continuous).fill(selected ? UI.active.opacity(hover ? 0.18 : 0.14) : Color.primary.opacity(0.05))
+                            .padding(.horizontal, 12).padding(.vertical, 1)
+                    }
                 })
             if open {
-                VStack(spacing: 0) { ForEach(model.styles(row.name)) { FaceLine(style: $0, sample: sample, stacked: !compact) } }.padding(.top, 2).padding(.bottom, 10)
-            }
-            if !compact { Rectangle().fill(Color.primary.opacity(0.075)).frame(height: 1).padding(.leading, UI.margin + Columns.indent).padding(.trailing, UI.margin) }
-        }
-        .onContinuousHover { p in
-            switch p {
-            case .active: if !hovering, !model.rolling, !model.demo { hovering = true }
-            case .ended: if hovering { hovering = false }
+                VStack(spacing: 0) { ForEach(model.styles(row.name)) { FaceLine(style: $0, sample: sample, columns: columns) } }.padding(.bottom, Self.below).background(ColumnRules(columns: columns).padding(.horizontal, UI.margin))
             }
         }
-        .animation(.easeOut(duration: 0.1), value: hover).animation(.easeOut(duration: 0.1), value: selected)
+        .animation(.easeOut(duration: 0.1), value: [hover, selected])
         .contextMenu { FamilyMenu(family: row.name) }
     }
 }
 
 /// Ein Schnitt im selben Raster. `compact` ist die schmale Fassung für die Detailspalte.
 struct FaceLine: View {
+    static let height: CGFloat = 34
     @Environment(AppModel.self) private var model
     let style: StyleGroup
     var sample = ""
     var compact = false
-    /// Name über der Probe wie in der normalen Liste
-    var stacked = false
+    var columns = Columns()
     @State private var state = FontState.off
     @State private var hover = false
 
@@ -345,31 +359,23 @@ struct FaceLine: View {
     }
 
     var body: some View {
-        HStack(spacing: Columns.gap) {
+        HStack(spacing: 0) {
             if compact {
                 VStack(alignment: .leading, spacing: 2) {
                     Specimen(face: face, text: face.style, size: 18).frame(maxWidth: .infinity, alignment: .leading)
                     Text(label.isEmpty ? meta : "\(meta) · \(label)").font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                 }
+                HeartButton(names: [face.psName], what: face.fullName, size: Columns.button, visible: hover).padding(.horizontal, Columns.gap)
+                toggle
             } else {
-                Color.clear.frame(width: Columns.chevron, height: 1)
-                let probe = Specimen(face: face, text: sample.isEmpty ? FamilyName.split(face.family).0 : sample, size: stacked ? 24 : 18).frame(maxWidth: .infinity, alignment: .leading).clipped().accessibilityHidden(true)
-                if stacked {
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(alignment: .firstTextBaseline, spacing: 8) { Text(face.style).font(.system(size: 12)).layoutPriority(1); Text(meta).font(.system(size: 11)).foregroundStyle(.secondary) }.lineLimit(1)
-                        probe
-                    }
-                } else {
-                    Text(face.style).font(.system(size: 12)).lineLimit(1).frame(width: Columns.name, alignment: .leading).help(meta)
-                    probe
-                }
-                Text(label).font(.system(size: 11)).foregroundStyle(.secondary).frame(width: Columns.state, alignment: .trailing)
+                toggle.frame(width: Columns.indent, alignment: .leading)
+                Text(face.style).font(.system(size: 12)).lineLimit(1).frame(width: columns.name, alignment: .leading).padding(.trailing, Columns.pad * 2).help(meta)
+                Specimen(face: face, text: sample.isEmpty ? FamilyName.split(face.family).0 : sample, size: 18).frame(maxWidth: .infinity, alignment: .leading).clipped().accessibilityHidden(true)
+                Text(label).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8).frame(width: columns.rest - columns.actions - Columns.pad * (columns.narrow ? 2 : 3), alignment: .leading).padding(.leading, Columns.pad * 2)
+                if !columns.narrow { HeartButton(names: [face.psName], what: face.fullName, size: Columns.button, visible: hover).frame(width: columns.actions + Columns.pad, alignment: .trailing) }
             }
-            HeartButton(names: [face.psName], what: face.fullName, size: Columns.button, visible: hover)
-            Switch(label: face.fullName, on: state != .off && state != .disabled, small: true) { model.setActive([.face(face.psName)], $0) }
-                .frame(width: compact ? 28 : Columns.toggle, alignment: .trailing)
         }
-        .frame(height: compact ? 50 : stacked ? 60 : 34).padding(.horizontal, compact ? 8 : UI.margin)
+        .frame(height: compact ? 50 : Self.height).padding(.horizontal, compact ? 8 : UI.margin)
         .background(RoundedRectangle(cornerRadius: UI.radius).fill(Color.primary.opacity(hover ? 0.045 : 0)).padding(.horizontal, compact ? 0 : 12))
         .contentShape(Rectangle()).onHover { hover = $0 && !model.demo }.animation(.easeOut(duration: 0.1), value: hover)
         .help(style.files.map(\.path).joined(separator: "\n"))
@@ -388,6 +394,7 @@ struct FaceLine: View {
             }
         }
     }
+    private var toggle: some View { Switch(label: face.fullName, on: state != .off && state != .disabled, small: true) { model.setActive([.face(face.psName)], $0) } }
     private struct StateKey: Equatable { let path: String, active: Set<String> }
     @ViewBuilder private func fileActions(_ f: CatalogFace) -> some View {
         Button("Genau diese Datei aktivieren", systemImage: "doc") { model.activate(file: f.path, .session) }

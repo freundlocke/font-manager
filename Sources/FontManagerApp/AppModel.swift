@@ -16,19 +16,16 @@ struct FamilyRow: Identifiable, Hashable {
     var hearts = 0
     /// PostScript-Namen aller Schnitte
     var names: [String] = []
-    /// Schnitt für die Probe und höchstens sechs für die Strichstärken. Fertig ausgesucht, damit beim Rollen nichts zu rechnen bleibt
-    var probe: CatalogFace?, steps: [CatalogFace] = []
+    /// Schnitt für die Probe. Fertig ausgesucht, damit beim Rollen nichts zu rechnen bleibt
+    var probe: CatalogFace?
     /// Umfang der Strichstärken in Worten
     var range = ""
-    /// Sets, in denen die Familie liegt
-    var sets: [Int64] = []
-    var italics = 0
     /// Achsen, falls es eine variable Fassung gibt
     var axes: Set<String> = []
     var form: FaceForm?
     var isVariable: Bool { !axes.isEmpty }
     static func == (a: Self, b: Self) -> Bool {
-        a.name == b.name && a.styles == b.styles && a.active == b.active && a.source == b.source && a.tags == b.tags && a.hearts == b.hearts && a.axes == b.axes && a.sets == b.sets && a.form?.form == b.form?.form && a.probe?.path == b.probe?.path
+        a.name == b.name && a.styles == b.styles && a.active == b.active && a.source == b.source && a.tags == b.tags && a.hearts == b.hearts && a.axes == b.axes && a.form?.form == b.form?.form && a.probe?.path == b.probe?.path
     }
     func hash(into h: inout Hasher) { h.combine(name) }
 }
@@ -130,9 +127,12 @@ final class AppModel {
     var scrollTarget: String?
     /// Rollt die Liste gerade? Dann hebt der Zeiger keine Zeilen hervor
     @ObservationIgnored var rolling = false
+    @ObservationIgnored let board = Board()
+    /// Im Probelauf bleibt der echte Zeiger außen vor, nur die Prüfung des Zeigers selbst schaltet ihn ein
+    @ObservationIgnored var probesPointer = false
     /// Liegt die Großansicht über dem Fenster? Was darunter ist, wird unscharf
     var deep = false
-    let demo = ProcessInfo.processInfo.environment["FONTMANAGER_PROBELAUF"].map { ["fenster", "klicks"].contains($0) } ?? false
+    let demo = ProcessInfo.processInfo.environment["FONTMANAGER_PROBELAUF"].map { ["fenster", "klicks", "zeiger"].contains($0) } ?? false
     /// Nur für den Rundgang: zeigt eine Zeile, ein Set oder eine Kachel wie beim Überfahren
     var demoHover: String?
     var demoTile: Int?
@@ -176,6 +176,7 @@ final class AppModel {
             case "aktivieren": await massActivation()
             case "fenster": await windowTour()
             case "klicks": await clickTest()
+            case "zeiger": await pointerTest()
             case "rollen": await scrollTest()
             case "erlaubnis": await permissionTest()
             default: break
@@ -313,19 +314,16 @@ final class AppModel {
         }
         let found: [(name: String, faces: [CatalogFace])] = rule.map { catalog.families($0) }
             ?? catalog.byFamily.keys.map { n in (n, catalog.faces(for: .family(n)).filter { !$0.format.isWebFont }) }.filter { !$0.1.isEmpty }
-        var homes: [String: [Int64]] = [:]
-        for s in catalog.sets where !s.isSmart { for k in (catalog.members[s.id] ?? []) { if k.kind == .family { homes[k.key, default: []].append(s.id) } } }
         rows = found.filter { allowed?.contains($0.name) ?? true }.map { name, faces in
             let t = faces.reduce(into: Set<Int64>()) { $0.formUnion(catalog.tags(of: $1)) }
-            let steps = Dictionary(grouping: faces.filter { $0.usable && !$0.italic }, by: \.weight).compactMap { $1.first }.sorted { $0.weight < $1.weight }
-            let ends = [steps.first, steps.last].compactMap { $0.map { WeightName.label($0.weight) } }
+            let weights = faces.filter { $0.usable && !$0.italic }.map(\.weight), ends = [weights.min(), weights.max()].compactMap { $0.map(WeightName.label) }
             return FamilyRow(name: name, styles: Set(faces.map(\.psName)).count, active: Set(faces.filter { catalog.activePaths.contains($0.path) }.map(\.psName)).count,
                              source: RootKind.allCases.filter { k in faces.contains { $0.kind == k } }.map(\.label).joined(separator: ", "),
                              tags: catalog.tags.filter { t.contains($0.id) }.map(\.name).joined(separator: ", "),
                              hearts: Set(faces.map(\.psName)).intersection(catalog.favorites).count, names: Array(Set(faces.map(\.psName))),
-                             probe: Specimen.regular(faces), steps: steps.count <= 6 ? steps : (0..<6).map { steps[$0 * (steps.count - 1) / 5] },
+                             probe: Specimen.regular(faces),
                              range: Set(ends).count == 2 ? ends.joined(separator: " bis ") : ends.first ?? "",
-                             sets: homes[name] ?? [], italics: Set(faces.filter(\.italic).map(\.psName)).count, axes: Set(faces.flatMap(\.axes)), form: catalog.forms[name])
+                             axes: Set(faces.flatMap(\.axes)), form: catalog.forms[name])
         }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         groupHeads = [:]
         if order == .foundry {
@@ -340,14 +338,13 @@ final class AppModel {
     }
 
     @ObservationIgnored private var warming: Task<Void, Never>?
-    /// Öffnet die Schriften der Liste im Voraus abseits der Oberfläche, erst die Proben, dann die Strichstärken
+    /// Öffnet die Schriften der Liste im Voraus abseits der Oberfläche
     private func warm() {
         warming?.cancel()
-        let probes = rows.compactMap { r in r.probe.map { ($0, FamilyName.split(r.name).0) } }, steps = rows.flatMap(\.steps)
+        let probes = rows.compactMap { r in r.probe.map { ($0, FamilyName.split(r.name).0) } }
         let d = UserDefaults.standard, size = d.object(forKey: "probegroesse.kompakt") as? Double ?? 20
         warming = Task.detached(priority: .utility) {
             for (f, t) in probes.prefix(4000) { if Task.isCancelled { return }; FontCache.prime(f, size, t) }
-            for f in steps.prefix(6000) { if Task.isCancelled { return }; FontCache.prime(f, 18, "a") }
         }
     }
     /// Familien zu einem Suchtext, dieselbe Sprache wie im Suchfeld. Leer bei einem Tippfehler in der Regel
