@@ -63,6 +63,30 @@ import Testing
         #expect(g.paths.allSatisfy(FileManager.default.fileExists))
     }
 
+    @Test("5 Vorschlag: aktives Exemplar vor Pfad ohne Kopie vor kürzestem Weg")
+    func keeper() {
+        #expect(FontManager.keeper(["/f/a/x.otf", "/f/x.otf"]) == "/f/x.otf")
+        #expect(FontManager.keeper(["/f/a/b/x.otf", "/f/Kopie/x.otf"]) == "/f/a/b/x.otf")
+        #expect(FontManager.keeper(["/f/x (1).otf", "/f/a/x.otf"]) == "/f/a/x.otf")
+        #expect(FontManager.keeper(["/f/a/b/x.otf", "/f/x.otf"], active: ["/f/a/b/x.otf"]) == "/f/a/b/x.otf")
+        #expect(FontManager.looksCopied("/f/x 2.otf") && FontManager.looksCopied("/f/Backup 2024/x.otf"))
+        #expect(!FontManager.looksCopied("/f/Copyright/x.otf") && !FontManager.looksCopied("/f/Neue Haas 55.otf") && !FontManager.looksCopied("/f/F37.otf"))
+    }
+
+    @Test("5 Alles aufräumen lässt von jeder Gruppe genau ein Exemplar, das aktive bleibt")
+    func cleanAll() async throws {
+        let s = try Sandbox(), sys = FakeFontSystem(), m = try await s.manager(sys)
+        let last = try await m.duplicates()[0].paths.last!
+        _ = try await m.activate(file: last, scope: .session)
+        let g = try await m.duplicates()
+        #expect(g[0].keep == last)
+        let r = try await m.remove(m.planRemoval(g.flatMap(\.surplus)).confirm())
+        defer { for p in r.trashed.values { try? FileManager.default.removeItem(atPath: p) } }
+        #expect(r.errors.isEmpty && r.trashed.count == g.reduce(0) { $0 + $1.paths.count - 1 })
+        #expect(FileManager.default.fileExists(atPath: last) && sys.registered == [last: .session])
+        #expect(try await m.duplicates().isEmpty)
+    }
+
     @Test("5 Abgeglichene Ordner werden erkannt")
     func synced() {
         #expect(FontManager.isSynced("/x/Synology Drive/a.ttf") && FontManager.isSynced("/x/Library/Mobile Documents/a.ttf"))

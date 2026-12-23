@@ -23,6 +23,7 @@ struct FontManagerMain: App {
                 Button(model.sidebar ? "Seitenleiste ausblenden" : "Seitenleiste einblenden") { withAnimation(.snappy(duration: 0.25)) { model.sidebar.toggle() } }.keyboardShortcut("s", modifiers: [.command, .control])
                 Button("Suchen") { model.searchCall += 1 }.keyboardShortcut("f")
                 Button(model.filtersOpen ? "Filter einklappen" : "Filter ausklappen") { withAnimation(.snappy(duration: 0.25)) { model.filtersOpen.toggle() } }.keyboardShortcut("f", modifiers: [.command, .shift])
+                Picker("Ordnen nach", selection: Binding(get: { model.order }, set: { model.order = $0 })) { ForEach(RowOrder.allCases, id: \.self) { Text($0.title).tag($0) } }
                 Menu("Farbe") {
                     ForEach(ColorMode.allCases, id: \.self) { m in Toggle(m.title, isOn: Binding(get: { model.colorMode == m }, set: { if $0 { model.colorMode = m } })) }
                     Divider()

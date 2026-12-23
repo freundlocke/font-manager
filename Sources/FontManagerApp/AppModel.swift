@@ -61,6 +61,12 @@ struct StyleGroup: Identifiable {
     let face: CatalogFace, files: [CatalogFace]
 }
 
+/// Reihenfolge der Familien in Liste und Kacheln
+enum RowOrder: String, CaseIterable {
+    case name, foundry
+    var title: String { switch self { case .name: "Name"; case .foundry: "Foundry" } }
+}
+
 /// `compact` ist die Liste: Name und Probe in einer Zeile, der Name obenbündig. `browse` sind die Kacheln
 enum ViewMode: String { case compact, browse }
 
@@ -109,6 +115,9 @@ final class AppModel {
     /// Zuletzt angeklickte Familie, von hier aus gehen Umschalttaste und Pfeile weiter
     private(set) var anchor: String?
     var view = ViewMode(rawValue: UserDefaults.standard.string(forKey: "darstellung") ?? "") ?? .compact { didSet { UserDefaults.standard.set(view.rawValue, forKey: "darstellung") } }
+    var order = RowOrder(rawValue: UserDefaults.standard.string(forKey: "reihenfolge") ?? "") ?? .name { didSet { UserDefaults.standard.set(order.rawValue, forKey: "reihenfolge"); refreshRows() } }
+    /// Überschriften über der ersten Familie jeder Gruppe, mit Zahl der Familien
+    private(set) var groupHeads: [String: (title: String, count: Int)] = [:]
     var tab = DetailTab(rawValue: UserDefaults.standard.string(forKey: "reiter") ?? "") ?? .styles { didSet { UserDefaults.standard.set(tab.rawValue, forKey: "reiter") } }
     var sidebar = UserDefaults.standard.object(forKey: "seitenleiste") as? Bool ?? true { didSet { UserDefaults.standard.set(sidebar, forKey: "seitenleiste") } }
     /// Zählt hoch, wenn der Cursor ins Suchfeld soll
@@ -168,9 +177,19 @@ final class AppModel {
             case "fenster": await windowTour()
             case "klicks": await clickTest()
             case "rollen": await scrollTest()
+            case "erlaubnis": await permissionTest()
             default: break
             }
         } catch { message = error.localizedDescription }
+    }
+
+    /// Löst nur die macOS-Abfrage aus und liest danach die Version von InDesign
+    private func permissionTest() async {
+        let host = InDesignHost(), ok = await host.requestPermission()
+        print("Erlaubnis: \(ok.map { $0 ? "ja" : "nein" } ?? "InDesign läuft nicht")")
+        if ok == true { do { print("Version: \(try await host.version())") } catch { print("Fehler: \(error)") } }
+        fflush(stdout)
+        NSApp.terminate(nil)
     }
 
     /// Testläufe fragen InDesign nie
@@ -184,7 +203,11 @@ final class AppModel {
             Task { @MainActor in self?.inDesignNote = e.text(host.name); self?.message = e.text(host.name) }
         }
         documents = new
-        Task { await old?.stop(); await new.start() }
+        Task {
+            await old?.stop()
+            if await host.requestPermission() == false { inDesignNote = DocumentEvent.notAllowed.text(host.name) }
+            await new.start()
+        }
     }
 
     /// Socket für das Hilfsprogramm `fontmanager-mcp` (F12). Größere Aktivierungen bestätigst du hier in der App.
@@ -304,6 +327,14 @@ final class AppModel {
                              range: Set(ends).count == 2 ? ends.joined(separator: " bis ") : ends.first ?? "",
                              sets: homes[name] ?? [], italics: Set(faces.filter(\.italic).map(\.psName)).count, axes: Set(faces.flatMap(\.axes)), form: catalog.forms[name])
         }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        groupHeads = [:]
+        if order == .foundry {
+            let groups = Dictionary(grouping: rows) { familyFoundry($0.name) }
+            // Ohne Angabe ans Ende
+            let names = groups.keys.sorted { a, b in a.isEmpty != b.isEmpty ? b.isEmpty : a.localizedStandardCompare(b) == .orderedAscending }
+            rows = names.flatMap { groups[$0]! }
+            for n in names { groupHeads[groups[n]![0].name] = (n.isEmpty ? "Ohne Angabe" : n, groups[n]!.count) }
+        }
         let still = selection.intersection(rows.map(\.name))
         if still != selection { selection = still }
     }
@@ -516,8 +547,9 @@ final class AppModel {
             let plan = try await m.planRemoval(paths)
             var t = plan.paths.prefix(12).joined(separator: "\n")
             if plan.paths.count > 12 { t += "\nund \(plan.paths.count - 12) weitere" }
+            t += "\n\nZusammen \(plan.bytes.formatted(.byteCount(style: .file))). Von jeder Schrift bleibt mindestens ein bitgleiches Exemplar. War eine entfernte Datei aktiv, übernimmt das verbleibende."
             if plan.touchesSyncedFolder { t += "\n\nAchtung: Der Ordner wird synchronisiert. Die Dateien verschwinden auch auf anderen Geräten." }
-            self.question = Question(title: "\(plan.paths.count) Dateien in den Papierkorb legen?", text: t, choices: [("In den Papierkorb", true, {
+            self.question = Question(title: "\(UI.count(plan.paths.count, "Datei", "Dateien")) in den Papierkorb legen?", text: t, choices: [("In den Papierkorb", true, {
                 self.run { m in
                     let r = try await m.remove(plan.confirm())
                     return "\(r.trashed.count) im Papierkorb, \(r.errors.count) Fehler" + (r.errors.first.map { ": \($0.value)" } ?? "")

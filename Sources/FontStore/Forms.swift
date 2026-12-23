@@ -26,13 +26,13 @@ extension FontStore {
         }
     }
 
-    /// Schnitte in bestehenden Datenbanken, deren Foundry noch nicht ausgelesen wurde.
-    public func withoutFoundry() throws -> [Unmeasured] {
+    /// Schnitte in bestehenden Datenbanken, deren Foundry noch nicht ausgelesen wurde. `empty` nimmt auch die, bei denen nichts zu finden war.
+    public func withoutFoundry(empty: Bool = false) throws -> [Unmeasured] {
         try db.read {
             try Unmeasured.fetchAll($0, sql: """
             SELECT face.id, path, idx, family, style FROM face JOIN file ON file.id=fileId
-            WHERE status='ok' AND format NOT IN ('woff', 'woff2') AND face.foundry IS NULL ORDER BY path, idx
-            """)
+            WHERE status='ok' AND format NOT IN ('woff', 'woff2') AND (face.foundry IS NULL OR (? AND face.foundry='')) ORDER BY path, idx
+            """, arguments: [empty])
         }
     }
 

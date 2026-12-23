@@ -10,6 +10,7 @@ public indirect enum Rule: Codable, Hashable, Sendable {
     case text(String)
     case tag(String)
     case family(String)
+    case foundry(String)
     case format(FontFormat)
     case axis(String)
     case variable
@@ -43,7 +44,7 @@ public indirect enum Rule: Codable, Hashable, Sendable {
 public struct RuleSyntaxError: LocalizedError { public let errorDescription: String? }
 
 /// Liest Filter in Textform, zum Beispiel: `tag:"Kunde A" UND tag:elegant, NICHT tag:trial`
-/// Felder: tag, familie, format, achse, ordner, set, quelle, gewicht (300-500), ist (variabel, aktiv, kursiv, mono, favorit),
+/// Felder: tag, familie, foundry, format, achse, ordner, set, quelle, gewicht (300-500), ist (variabel, aktiv, kursiv, mono, favorit),
 /// form (serif, slab, sans, script, unclear), merkmal (schmal, breit, kontrastreich …), funktion (smcp), schnitte (8-99)
 /// Verknüpfung: UND (auch Leerzeichen oder Komma), ODER, NICHT (auch -), Klammern
 public struct RuleParser {
@@ -127,6 +128,7 @@ public struct RuleParser {
         switch w[..<colon].lowercased() {
         case "tag": return .tag(value)
         case "familie", "family": return .family(value)
+        case "foundry": return .foundry(value)
         case "achse", "axis": return .axis(value)
         case "ordner", "folder": return .folder(value)
         case "format":

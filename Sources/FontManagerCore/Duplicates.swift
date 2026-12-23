@@ -9,6 +9,10 @@ public struct DuplicateGroup: Sendable, Identifiable {
     public var size: Int64
     public var paths: [String]
     public var family: String
+    /// Vorschlag, welches Exemplar bleibt
+    public var keep: String
+    /// Was nach dem Vorschlag weg kann
+    public var surplus: [String] { paths.filter { $0 != keep } }
 }
 
 /// Gleicher PostScript-Name, aber anderer Inhalt. Nur zum Vergleichen, hier wird nie Entfernen angeboten.
@@ -54,9 +58,28 @@ extension FontManager {
         let library = Set(try store.roots().filter { $0.kind.isLibrary && $0.available }.compactMap(\.id))
         let names = Dictionary(catalog.faces.map { ($0.path, $0.family) }, uniquingKeysWith: { a, _ in a })
         let files = try store.files().filter { library.contains($0.rootId) && $0.sha256 != nil && ($0.status == .ok || $0.status == .broken) }
+        let active = catalog.activePaths
         return Dictionary(grouping: files, by: { $0.sha256! }).filter { $0.value.count > 1 }.map { h, f in
-            DuplicateGroup(sha256: h, size: f[0].size, paths: f.map(\.path).sorted(), family: names[f[0].path] ?? (f[0].path as NSString).lastPathComponent)
+            let paths = f.map(\.path).sorted()
+            return DuplicateGroup(sha256: h, size: f[0].size, paths: paths, family: names[f[0].path] ?? (f[0].path as NSString).lastPathComponent, keep: Self.keeper(paths, active: active))
         }.sorted { ($0.family, $0.sha256) < ($1.family, $1.sha256) }
+    }
+
+    /// Welches Exemplar bleibt: das gerade aktive, sonst eines, dessen Pfad nicht nach Kopie aussieht, sonst das mit dem kürzesten Weg.
+    static func keeper(_ paths: [String], active: Set<String> = []) -> String {
+        func rank(_ p: String) -> (Int, Int, Int, Int, String) {
+            (active.contains(p) ? 0 : 1, looksCopied(p) ? 1 : 0, p.split(separator: "/").count, p.count, p)
+        }
+        return paths.min { rank($0) < rank($1) } ?? ""
+    }
+
+    /// „Kopie“, „copy“, „backup“ als eigenes Wort irgendwo im Pfad oder eine Zählung am Ende wie „Schrift (1).otf“, „Schrift 2.otf“
+    static func looksCopied(_ path: String) -> Bool {
+        let parts = path.lowercased().split(separator: "/").map(String.init)
+        let words = Set(parts.flatMap { $0.split { !$0.isLetter }.map(String.init) })
+        if !words.isDisjoint(with: ["kopie", "kopien", "copy", "copies", "backup", "backups", "duplikat", "duplikate", "duplicate", "duplicates", "papierkorb", "trash"]) { return true }
+        let name = ((parts.last ?? "") as NSString).deletingPathExtension
+        return name.range(of: #"(\(\d+\)| \d)$"#, options: .regularExpression) != nil
     }
 
     public func related() -> [RelatedGroup] {

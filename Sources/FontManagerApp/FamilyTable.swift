@@ -64,7 +64,10 @@ struct FamilyTable: View {
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(model.rows) { row in
-                        FamilyLine(row: row, sample: sample, size: small, compact: compact, full: full, board: board) { focused = true }.id(row.name)
+                        VStack(spacing: 0) {
+                            if let h = model.groupHeads[row.name] { GroupHead(title: h.title, count: h.count) }
+                            FamilyLine(row: row, sample: sample, size: small, compact: compact, full: full, board: board) { focused = true }
+                        }.id(row.name)
                     }
                 }.padding(.bottom, model.selection.count > 1 ? 80 : 52)
             }
@@ -89,6 +92,19 @@ struct FamilyTable: View {
             .onAppear { model.rolling = false; if let a = model.anchor { scroll.scrollTo(a, anchor: .center) } }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { board.width = $0; roomy = $0 >= Columns.roomy }
+    }
+}
+
+/// Überschrift einer Gruppe, wenn die Liste nach Foundry geordnet ist
+struct GroupHead: View {
+    let title: String, count: Int
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(title).font(.system(size: 15, weight: .semibold))
+            Text(UI.count(count, "Familie", "Familien")).font(.system(size: 12)).foregroundStyle(.secondary).monospacedDigit()
+            Spacer(minLength: 0)
+        }.lineLimit(1).padding(.leading, UI.margin + Columns.indent).padding(.trailing, UI.margin).padding(.top, 22).padding(.bottom, 8)
+            .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -144,9 +160,7 @@ struct RowArt: View {
         // Von rechts nach links: Schalter, Herz, Schnitte, Variable, Stärken, Stil
         var right = area.width
         if !live {
-            let on = row.active > 0, part = on && row.active < row.styles, r = CGRect(x: right - 38, y: mid - 11, width: 38, height: 22)
-            c.fill(Path(roundedRect: r, cornerRadius: 11), with: .color(on ? UI.active.opacity(part ? 0.55 : 1) : .primary.opacity(0.16)))
-            c.fill(Path(ellipseIn: CGRect(x: r.minX + (!on ? 2 : part ? 10 : 18), y: r.minY + 2, width: 18, height: 18)), with: .color(.white))
+            SwitchArt.draw(c, CGRect(x: right - 38, y: mid - 11, width: 38, height: 22), on: row.active > 0 ? 1 : 0, partial: row.active > 0 && row.active < row.styles ? 1 : 0, fill: UI.active, ink: .white)
             c.draw(Text("\(Image(systemName: "chevron.right"))").font(.system(size: 11, weight: .semibold)).foregroundStyle(open ? .clear : grey), at: CGPoint(x: Columns.chevron / 2, y: mid))
             if open { c.draw(Text("\(Image(systemName: "chevron.down"))").font(.system(size: 11, weight: .semibold)).foregroundStyle(grey), at: CGPoint(x: Columns.chevron / 2, y: mid)) }
             if row.hearts > 0 {

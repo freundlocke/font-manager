@@ -43,7 +43,7 @@ public enum FaceReader {
                 return s
             }
         }
-        return ""
+        return Foundry.fromCopyright((CTFontCopyName(font, kCTFontCopyrightNameKey) as String?) ?? "")
     }
 }
 

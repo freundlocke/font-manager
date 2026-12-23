@@ -74,30 +74,48 @@ struct FoldersView: View {
 struct DuplicatesView: View {
     @Environment(AppModel.self) private var model
     @State private var groups: [DuplicateGroup] = []
-    @State private var marked: Set<String> = []
+    /// Eigene Wahl je Gruppe, sonst gilt der Vorschlag
+    @State private var chosen: [String: Set<String>] = [:]
+
+    private func staying(_ g: DuplicateGroup) -> Set<String> { chosen[g.id] ?? [g.keep] }
+    private func leaving(_ g: DuplicateGroup) -> [String] { let s = staying(g); return g.paths.filter { !s.contains($0) } }
+
     var body: some View {
-        ToolPage(title: "Doppelte Dateien", text: "Dateien mit exakt gleichem Inhalt. Hake an, was weg kann. Mindestens ein Exemplar bleibt immer.") {
+        let out = groups.flatMap(leaving), bytes = groups.reduce(Int64(0)) { $0 + $1.size * Int64(leaving($1).count) }
+        ToolPage(title: "Doppelte Dateien", text: "Dateien mit exakt gleichem Inhalt. Je Gruppe ist schon ein Exemplar zum Behalten gewählt: das aktive, sonst das im kürzesten Ordnerweg. Mit dem Haken änderst du die Wahl.") {
             if groups.isEmpty { ContentUnavailableView("Keine doppelten Dateien", systemImage: "checkmark.circle") } else {
                 List(groups) { g in
-                    SwiftUI.Section("\(g.family.count > 1 ? g.family : (g.paths.first.map { ($0 as NSString).lastPathComponent } ?? "Ohne Namen")) · \(g.size.formatted(.byteCount(style: .file)))") {
+                    let stay = staying(g), rest = leaving(g)
+                    SwiftUI.Section {
                         ForEach(g.paths, id: \.self) { p in
-                            HStack {
-                                Toggle("\((p as NSString).lastPathComponent) entfernen", isOn: Binding(get: { marked.contains(p) }, set: { if $0 { marked.insert(p) } else { marked.remove(p) } }))
-                                    .labelsHidden().disabled(!marked.contains(p) && g.paths.filter { !marked.contains($0) }.count == 1)
-                                FileLabel(path: p)
+                            HStack(spacing: 12) {
+                                Toggle("\((p as NSString).lastPathComponent) behalten", isOn: Binding(get: { stay.contains(p) }, set: { chosen[g.id] = $0 ? stay.union([p]) : stay.subtracting([p]) }))
+                                    .labelsHidden().disabled(stay == [p]).help(stay == [p] ? "Mindestens ein Exemplar bleibt" : "Behalten")
+                                FileLabel(path: p).opacity(stay.contains(p) ? 1 : 0.55)
+                                Text(stay.contains(p) ? "Bleibt" : "Papierkorb").font(.system(size: 12, weight: .medium)).foregroundStyle(stay.contains(p) ? .primary : .secondary).frame(width: 76, alignment: .leading)
                             }
                         }
+                    } header: {
+                        HStack {
+                            Text("\(g.family.count > 1 ? g.family : (g.paths.first.map { ($0 as NSString).lastPathComponent } ?? "Ohne Namen")) · \(g.size.formatted(.byteCount(style: .file)))")
+                            Spacer()
+                            Button("Aufräumen …") { model.askRemoval(rest) }.disabled(rest.isEmpty).help("Nur diese Gruppe aufräumen")
+                        }.padding(.vertical, 4)
                     }
                 }
             }
         } footer: {
-            Text("\(groups.count) Gruppen")
+            Text("\(UI.count(groups.count, "Gruppe", "Gruppen")), \(UI.count(out.count, "überzählige Datei", "überzählige Dateien")), \(bytes.formatted(.byteCount(style: .file)))").monospacedDigit()
             Spacer()
-            Button("\(marked.count) in den Papierkorb …", systemImage: "trash") { model.askRemoval(marked.sorted()) }.disabled(marked.isEmpty)
+            if !chosen.isEmpty { Button("Vorschlag wiederherstellen") { chosen = [:] } }
+            Button("Alle aufräumen …", systemImage: "trash") { model.askRemoval(out) }.buttonStyle(.flatMain).disabled(out.isEmpty)
+                .help("Legt nach deiner Bestätigung alle überzähligen Dateien in den Papierkorb")
         }
         .task(id: model.catalog.faces.count) {
             groups = (try? await model.manager?.duplicates()) ?? []
-            marked.formIntersection(groups.flatMap(\.paths))
+            // Eine Wahl, die nicht mehr zu den Dateien passt, fällt weg
+            let now = Dictionary(groups.map { ($0.id, Set($0.paths)) }, uniquingKeysWith: { a, _ in a })
+            chosen = chosen.filter { id, set in now[id].map { !set.isDisjoint(with: $0) } ?? false }
         }
     }
 }

@@ -62,6 +62,25 @@ public struct InDesignHost: DocumentHost {
         return Self.parse(try await Task.detached(priority: .utility) { try OSAScript.run(source, [Self.script], timeout: 8) }.value)
     }
 
+    /// Lässt macOS nach der Erlaubnis fragen und wartet auf die Antwort. Schickt InDesign selbst nichts. Verfahren aus P0-6.
+    /// - Returns: nil, wenn InDesign nicht läuft, denn dann kann macOS nicht fragen
+    public func requestPermission() async -> Bool? {
+        guard let pid = running?.processIdentifier else { return nil }
+        return await Task.detached {
+            // Über die Prozessnummer, nicht über die Kennung: Die kann noch zu einem längst beendeten älteren Jahrgang führen, dann hängt die Abfrage ohne Fenster [getestet]
+            let address = NSAppleEventDescriptor(processIdentifier: pid)
+            guard var target = address.aeDesc?.pointee else { return false }
+            return AEDeterminePermissionToAutomateTarget(&target, typeWildCard, typeWildCard, true) == noErr
+        }.value
+    }
+
+    /// Version des laufenden InDesign, zur Probe der Verbindung
+    public func version() async throws -> String {
+        guard let path = running?.bundleURL?.path else { throw HostError.failed("InDesign läuft nicht") }
+        let source = Self.appleScript(app: path, seconds: 5)
+        return try await Task.detached { try OSAScript.run(source, ["app.version"], timeout: 8) }.value
+    }
+
     @MainActor public func refocus() async {
         guard let app = running, app.isActive else { return }
         let c = NSWorkspace.OpenConfiguration()

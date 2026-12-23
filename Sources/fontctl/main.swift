@@ -16,9 +16,9 @@ Bibliothek   ordner | ordner-dazu <pfad> [own|google] | ordner-weg <nr> | pause 
              sync | beobachten | probleme | status | adobe (Abgleich mit der Systemliste) | adobe-seite [suchtext] (öffnet Adobe Fonts)
 Google       google-schluessel (fragt den Schlüssel ab, prüft und sichert ihn) | google-katalog (lädt den Katalog neu) | google [suchtext] | google-laden <familie> [--statisch] [--an] [--dauerhaft]
 Suche        suche <filter>          z. B.  suche 'tag:"Kunde A" UND tag:elegant, NICHT tag:trial'
-             Felder: tag familie format achse ordner set quelle gewicht:300-500 ist:variabel|aktiv|kursiv|mono|favorit
+             Felder: tag familie foundry format achse ordner set quelle gewicht:300-500 ist:variabel|aktiv|kursiv|mono|favorit
              form:serif|slab|sans|script|unclear merkmal:schmal|breit|kontrastreich|… funktion:smcp schnitte:8-99
-Formen       messen (misst neue Schnitte) | formen [filter] (Form und Messwerte je Familie)
+Formen       foundries | messen (misst neue Schnitte) | formen [filter] (Form und Messwerte je Familie)
 Aktivieren   an <filter> [--dauerhaft] [--ersetzen|--auslassen] [--ja]      aus <filter>
              datei-an <pfad> [--dauerhaft] [--ersetzen]    bevorzugen <pfad>    notausgang
 Tags         tags | tag <name> <filter> [--gruppe g] | tag-weg <name> <filter> | tag-name <alt> <neu> | tag-loeschen <name>
@@ -29,6 +29,7 @@ Ordner       ordnerbaum | schalter | verzeichnis-an <pfad> [--dauerhaft] [--erse
              Ein eingeschalteter Ordner aktiviert auch neue Dateien darin, solange die App läuft.
 InDesign     indesign (zeigt fehlende Schriften offener Dokumente, ändert nichts) | indesign --an (aktiviert sie) | indesign --beobachten
 Duplikate    duplikate | verwandt | entfernen <pfad>… (zeigt nur an) | entfernen <pfad>… --papierkorb
+             aufraeumen (zeigt, was nach Vorschlag weg kann) | aufraeumen --papierkorb
 Vorschau     glyphen <schnitt> [suche] | svg <schnitt> <zeichen|glyphenname> | opentype <schnitt>
              setzen <schnitt> <vorlage> <bild.png> [--groesse n] [--breite n] [--fkt onum=1] [--achse wght=700] [--text …]
 Verlauf      verlauf | zurueck [anzahl] | export <datei.json>
@@ -246,19 +247,26 @@ do {
         catch HostError.failed(let e) { fail(e) }
     case "duplikate":
         let g = try await m.duplicates()
-        for x in g { print(x.family, "\(x.paths.count)×", "\(x.size) Byte"); x.paths.forEach { print("   \($0)") } }
-        print("\(g.count) Gruppen, \(g.reduce(0) { $0 + $1.paths.count - 1 }) überzählige Dateien")
+        for x in g { print(x.family, "\(x.paths.count)×", "\(x.size) Byte"); x.paths.forEach { print($0 == x.keep ? " = \($0)" : " x \($0)") } }
+        print("\(g.count) Gruppen, \(g.reduce(0) { $0 + $1.paths.count - 1 }) überzählige Dateien. = bleibt nach Vorschlag, x kann weg.")
     case "verwandt":
         let r = await m.related()
         for x in r { print(x.postScriptName); x.variants.forEach { print("   \($0.version)\t\($0.format.rawValue)\t\($0.glyphs) Glyphen\t\($0.path)") } }
         print("\(r.count) Namen mit mehreren Fassungen")
-    case "entfernen":
-        let plan = try await m.planRemoval(args)
+    case "entfernen", "aufraeumen":
+        // `aufraeumen` nimmt für alle Gruppen den Vorschlag
+        let plan = try await m.planRemoval(command == "aufraeumen" ? m.duplicates().flatMap(\.surplus) : args)
         print("In den Papierkorb, \(plan.paths.count) Dateien, \(plan.bytes) Byte:"); plan.paths.forEach { print("   \($0)") }
         if plan.touchesSyncedFolder { print("Achtung: Der Ordner wird synchronisiert. Die Dateien verschwinden auch auf deinen anderen Geräten.") }
         guard trash else { print("Nichts entfernt. Zum Ausführen --papierkorb anhängen."); break }
         let r = try await m.remove(plan.confirm())
         print("\(r.trashed.count) im Papierkorb, \(r.errors.count) Fehler"); r.errors.forEach { print("   \($0.key): \($0.value)") }
+    case "foundries":
+        try await m.fillFoundries()
+        let c = await m.catalog
+        let sizes = c.foundries.values.reduce(into: [String: Int]()) { $0[$1, default: 0] += 1 }
+        for (n, count) in sizes.sorted(by: { ($1.value, $0.key) < ($0.value, $1.key) }) { print(count, n, separator: "\t") }
+        print("\(c.byFamily.count - c.foundries.count) Familien ohne Angabe")
     case "messen": print("\(try await m.measureForms { p in print("\r\(p.done) von \(p.total)", terminator: ""); fflush(stdout) }) Schnitte gemessen")
     case "formen":
         let c = await m.catalog

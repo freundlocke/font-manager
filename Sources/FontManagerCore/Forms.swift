@@ -36,8 +36,10 @@ extension FontManager {
     /// Liest die Type-Foundry für bestehende Schnitte nach, die vor Schema v6 eingelesen wurden.
     @discardableResult
     public func fillFoundries() async throws -> Int {
-        let todo = try store.withoutFoundry()
-        guard !todo.isEmpty else { return 0 }
+        // Fassung 2 liest auch das Copyright. Einmal nachholen, was bisher leer blieb
+        let version = "2", again = try store.meta("foundry") != version
+        let todo = try store.withoutFoundry(empty: again)
+        guard !todo.isEmpty else { try store.setMeta("foundry", version); return 0 }
         let pack = 400
         for start in stride(from: 0, to: todo.count, by: pack) {
             try Task.checkCancellation()
@@ -47,6 +49,7 @@ extension FontManager {
             }.value
             try store.saveFoundries(found)
         }
+        try store.setMeta("foundry", version)
         try reload()
         return todo.count
     }

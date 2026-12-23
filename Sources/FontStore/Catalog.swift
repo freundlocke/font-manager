@@ -46,6 +46,8 @@ public struct Catalog: Sendable {
     public private(set) var byName: [String: [Int]] = [:]
     /// Form je Familie
     public private(set) var forms: [String: FaceForm] = [:]
+    /// Foundry je Familie in einheitlicher Schreibweise. Fehlt, wenn die Datei keine nennt
+    public private(set) var foundries: [String: String] = [:]
     /// PostScript-Namen der Schnitte mit Herz
     public private(set) var favorites: Set<String> = []
     /// Pfade aller Dateien, die gerade im System aktiv sind; wird von der Aktivierung gesetzt
@@ -92,6 +94,9 @@ public struct Catalog: Sendable {
             forms[name] = Self.leading(all)
             styleCount[name] = Set(all.filter { !$0.format.isWebFont }.map(\.psName)).count
         }
+        var raw: [String: String] = [:]
+        for (family, list) in byFamily { if let i = list.first(where: { !faces[$0].foundry.isEmpty }) { raw[family] = faces[i].foundry } }
+        foundries = Foundry.unify(raw)
         try loadTagsAndSets(db)
     }
 
@@ -183,6 +188,7 @@ public struct Catalog: Sendable {
         case .not(let x): .not(compile(x))
         case .text(let s): .text(Self.fold(s))
         case .family(let s): .family(Self.fold(s))
+        case .foundry(let s): .foundry(Self.fold(s))
         case .tag(let s): .tag(tagIDs[Self.nameKey(s)].map(String.init) ?? "")
         default: r
         }
@@ -195,6 +201,7 @@ public struct Catalog: Sendable {
         case .not(let x): !test(x, f, sets)
         case .text(let s): Self.contains(f.haystack, s)
         case .family(let s): Self.contains(f.foldedFamily, s)
+        case .foundry(let s): foundries[f.family].map { Self.fold($0).contains(s) } ?? s.isEmpty
         case .tag(let id): Int64(id).map { tags(of: f).contains($0) } ?? false
         case .format(let x): f.format == x
         case .axis(let a): f.axes.contains(a)

@@ -50,6 +50,12 @@ extension Palette {
         let h = 18 + part * 330
         return (oklch(0.8, 0.125, h), oklch(0.31, 0.09, h))
     }
+    /// Die zwölf größten Foundries bekommen die kräftigen Farben, alle weiteren zarte Töne, die sich vom Nachbarn unterscheiden
+    static func foundry(_ i: Int) -> Pair {
+        if i < tiles.count { return tiles[i] }
+        let h = (Double(i) * 137.5).truncatingRemainder(dividingBy: 360)
+        return (oklch(0.86, 0.06, h), oklch(0.3, 0.08, h))
+    }
     /// Farben der Sets als Kachel
     static func set(_ id: Int64) -> Pair {
         let c = [0xFFBE98, 0xD8D1C3, 0xBFE3AC, 0xF9B4CE, 0xC2B2F7, 0xF7DE5A][Int(id % 6)]
@@ -64,8 +70,11 @@ extension AppModel {
     /// Ordner direkt unter den Wurzeln, in fester Reihenfolge, für Farben und Legende
     private var colorFolders: [FolderNode] { folderTree.flatMap { $0.children.isEmpty ? [$0] : $0.children } }
 
-    func familyFoundry(_ family: String) -> String {
-        faces(family).first(where: { !$0.foundry.isEmpty })?.foundry ?? ""
+    func familyFoundry(_ family: String) -> String { catalog.foundries[family] ?? "" }
+
+    /// Foundries nach Zahl der Familien, die größten zuerst. Die Stelle bestimmt die Farbe
+    private var foundriesBySize: [String] {
+        catalog.foundries.values.reduce(into: [String: Int]()) { $0[$1, default: 0] += 1 }.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.map(\.key)
     }
 
     func refreshTones() {
@@ -75,10 +84,8 @@ extension AppModel {
         case .none, .mixed: break
         case .form: for n in names { out[n] = Palette.form(catalog.forms[n], mono: faces(n).contains(where: \.mono)) }
         case .foundry:
-            for n in names {
-                let f = familyFoundry(n).lowercased()
-                out[n] = f.isEmpty ? Palette.plain : Palette.tile(f)
-            }
+            let tone = Dictionary(uniqueKeysWithValues: foundriesBySize.enumerated().map { ($1, Palette.foundry($0)) })
+            for n in names { out[n] = tone[familyFoundry(n)] ?? Palette.plain }
         case .gradient:
             let sorted = names.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
             for (i, n) in sorted.enumerated() { out[n] = Palette.gradient(Double(i) / Double(max(1, sorted.count))) }
@@ -93,16 +100,7 @@ extension AppModel {
     var legend: [(String, [Color])] {
         switch colorMode {
         case .form: return Palette.forms.map { ($0.0, $0.1.map(\.0)) }
-        case .foundry:
-            var counts: [String: (name: String, count: Int)] = [:]
-            for n in catalog.byFamily.keys {
-                let raw = familyFoundry(n)
-                guard !raw.isEmpty else { continue }
-                let key = raw.lowercased()
-                counts[key, default: (raw, 0)].count += 1
-            }
-            return counts.sorted { $0.value.count != $1.value.count ? $0.value.count > $1.value.count : $0.value.name < $1.value.name }
-                .prefix(12).map { key, entry in (entry.name, [Palette.tile(key).0]) }
+        case .foundry: return foundriesBySize.prefix(12).enumerated().map { ($1, [Palette.foundry($0).0]) }
         case .folder: return colorFolders.prefix(12).enumerated().map { ($1.name, [Palette.tiles[$0].0]) }
         case .sets: return catalog.sets.sorted { $0.position < $1.position }.map { ($0.name, [Palette.set($0.id).0]) }
         default: return []

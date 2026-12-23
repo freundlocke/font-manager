@@ -156,7 +156,7 @@ struct RowButton: ButtonStyle {
 
 // MARK: Bedienelemente
 
-/// Schalter für alles, was Schriften im System an- und ausmacht. Ist nur ein Teil an, steht der Knopf in der Mitte.
+/// Schalter für alles, was Schriften im System an- und ausmacht. Ist nur ein Teil an, steht der Knopf mit einem Strich in der Mitte.
 struct Switch: View {
     let label: String
     let on: Bool
@@ -180,16 +180,59 @@ struct Switch: View {
         @Environment(\.accessibilityReduceMotion) private var calm
         func makeBody(configuration: Configuration) -> some View { drawing(configuration.isPressed) }
         func drawing(_ pressed: Bool) -> some View {
-            let w: CGFloat = small ? 28 : 38, h: CGFloat = small ? 16 : 22, d = h - 4, knob = d + (pressed ? 4 : 0)
-            let x = !on ? 2 : partial ? (w - knob) / 2 : w - knob - 2
-            return ZStack(alignment: .leading) {
-                Capsule().fill(on ? neutral ? Color.primary : signal.fill.opacity(partial ? 0.55 : 1) : Color.primary.opacity(hover ? 0.26 : 0.16))
-                if on && hover { Capsule().fill(Color.black.opacity(0.1)) }
-                Capsule().fill(neutral && on ? UI.page : on ? signal.ink : .white).frame(width: knob, height: d).offset(x: x)
-            }
-            .frame(width: w, height: h).contentShape(Rectangle().inset(by: -6))
-            .animation(calm ? nil : .snappy(duration: 0.18), value: on).animation(calm ? nil : .snappy(duration: 0.18), value: partial)
-            .animation(.easeOut(duration: 0.12), value: pressed).animation(.easeOut(duration: 0.12), value: hover)
+            SwitchArt(on: on ? 1 : 0, partial: partial ? 1 : 0, press: pressed ? 1 : 0, hover: hover ? 1 : 0,
+                      fill: neutral ? .primary : signal.fill, ink: neutral ? UI.page : signal.ink)
+                .frame(width: small ? 28 : 38, height: small ? 16 : 22).contentShape(Rectangle().inset(by: -6))
+                .animation(calm ? nil : .snappy(duration: 0.24, extraBounce: 0.12), value: on).animation(calm ? nil : .snappy(duration: 0.24), value: partial)
+                .animation(calm ? nil : .easeOut(duration: 0.12), value: pressed).animation(.easeOut(duration: 0.12), value: hover)
+        }
+    }
+}
+
+/// Zeichnung des Schalters. Aus: Umriss mit kleinem Punkt. An: volle Fläche, der Punkt wächst und trägt einen Haken. Teilweise: Strich in der Mitte.
+/// So ist der Zustand auch ohne Farbe zu lesen. Dieselbe Zeichnung nutzen die ruhenden Zeilen der Liste.
+struct SwitchArt: View, Animatable {
+    var on: Double, partial: Double, press: Double, hover: Double
+    let fill: Color, ink: Color
+
+    nonisolated var animatableData: AnimatablePair<AnimatablePair<Double, Double>, AnimatablePair<Double, Double>> {
+        get { .init(.init(on, partial), .init(press, hover)) }
+        set { on = newValue.first.first; partial = newValue.first.second; press = newValue.second.first; hover = newValue.second.second }
+    }
+
+    var body: some View {
+        Canvas { c, size in Self.draw(c, CGRect(origin: .zero, size: size), on: on, partial: partial, press: press, hover: hover, fill: fill, ink: ink) }
+    }
+
+    static func draw(_ c: GraphicsContext, _ r: CGRect, on: Double, partial: Double, press: Double = 0, hover: Double = 0, fill: Color, ink: Color) {
+        // Beim Schwingen läuft `on` kurz über 1 hinaus. Der Weg darf das, Deckkraft und Größe nicht
+        let lit = min(max(on, 0), 1), h = r.height, track = Path(roundedRect: r, cornerRadius: h / 2)
+        if lit < 1 {
+            c.fill(track, with: .color(.primary.opacity((0.05 + 0.05 * hover) * (1 - lit))))
+            c.stroke(Path(roundedRect: r.insetBy(dx: 0.75, dy: 0.75), cornerRadius: h / 2 - 0.75), with: .color(.primary.opacity((0.28 + 0.17 * hover) * (1 - lit))), lineWidth: 1.5)
+        }
+        c.fill(track, with: .color(fill.opacity(lit * (1 - 0.4 * partial))))
+        if hover > 0 { c.fill(track, with: .color(.black.opacity(0.1 * hover * lit))) }
+
+        let full = h - 4, d = full * (0.55 + 0.45 * lit), stretch = press * h * 0.2
+        let off = r.minX + h / 2, end = r.maxX - h / 2, goal = end + (r.midX - end) * partial
+        let x = min(max(off + (goal - off) * on, off), end) + stretch / 2 * (1 - 2 * lit) * (1 - partial * lit)
+        let knob = Path(roundedRect: CGRect(x: x - (d + stretch) / 2, y: r.midY - d / 2, width: d + stretch, height: d), cornerRadius: d / 2)
+        if lit < 1 { c.fill(knob, with: .color(.primary.opacity((0.5 + 0.2 * hover) * (1 - lit)))) }
+        c.fill(knob, with: .color(ink.opacity(lit)))
+
+        let line = StrokeStyle(lineWidth: max(1.5, d * 0.115), lineCap: .round, lineJoin: .round)
+        if lit * (1 - partial) > 0 {
+            var p = Path()
+            p.move(to: CGPoint(x: x - d * 0.2, y: r.midY + d * 0.01))
+            p.addLine(to: CGPoint(x: x - d * 0.05, y: r.midY + d * 0.16))
+            p.addLine(to: CGPoint(x: x + d * 0.21, y: r.midY - d * 0.15))
+            c.stroke(p, with: .color(fill.opacity(lit * (1 - partial))), style: line)
+        }
+        if lit * partial > 0 {
+            var p = Path()
+            p.move(to: CGPoint(x: x - d * 0.2, y: r.midY)); p.addLine(to: CGPoint(x: x + d * 0.2, y: r.midY))
+            c.stroke(p, with: .color(fill.opacity(lit * partial)), style: line)
         }
     }
 }

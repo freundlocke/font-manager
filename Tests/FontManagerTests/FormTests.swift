@@ -1,5 +1,6 @@
 import CoreText
 import FontAnalysis
+import FontLibrary
 import FontStore
 import Foundation
 import Testing
@@ -72,5 +73,35 @@ import Testing
         let updated = try await m.fillFoundries()
         #expect(updated > 0)
         #expect(try await m.fillFoundries() == 0)
+    }
+
+    @Test("Schreibweisen derselben Foundry fallen zusammen")
+    func foundryNames() {
+        let same = [["Dinamo", "Dinamo Typefaces GmbH"], ["Pangram Pangram®", "The Pangram Pangram Foundry", "PangramPangram®Foundry"], ["Grilli Type", "Grilli Type AG"],
+                    ["Charlotte Rohde", "Studio Charlotte Rohde"], ["Adobe Systems Incorporated", "Adobe"], ["FSI Fonts und Software GmbH", "FSI Fonts und Software"]]
+        for group in same { #expect(Set(group.map(Foundry.key)).count == 1, "\(group)") }
+        #expect(Set(same.map { Foundry.key($0[0]) }).count == same.count)
+        // Besteht ein Name nur aus Beiwerk, bleibt er erhalten
+        #expect(Foundry.key("The Type Foundry") != "" && Foundry.key("The Type Foundry") != Foundry.key("Studio Type"))
+        let u = Foundry.unify(["A": "Dinamo", "B": "Dinamo Typefaces GmbH", "C": "Dinamo", "D": "Anna Muster, Grilli Type", "E": "Grilli Type AG", "F": "®"])
+        #expect(u["A"] == "Dinamo" && u["B"] == "Dinamo" && u["D"] == "Grilli Type" && u["E"] == "Grilli Type" && u["F"] == nil)
+    }
+
+    @Test("Foundry aus dem Copyright nur, wenn sie eindeutig dasteht")
+    func foundryCopyright() {
+        #expect(Foundry.fromCopyright("Copyright (c) 2009 by The Type Founders, LLC. All rights reserved.") == "The Type Founders")
+        #expect(Foundry.fromCopyright("© 1990 Adobe Systems Incorporated") == "Adobe")
+        #expect(Foundry.fromCopyright("All rights reserved") == "")
+        #expect(Foundry.fromCopyright("Copyright (c) 2010 by the people who made this lovely font for you") == "")
+        #expect(Foundry.fromCopyright("") == "")
+    }
+
+    @Test("Regel foundry: sucht im einheitlichen Namen")
+    func foundryRule() async throws {
+        let s = try Sandbox(), m = try await s.manager()
+        try await m.store.db.write { try $0.execute(sql: "UPDATE face SET foundry='Dinamo Typefaces GmbH'") }
+        try await m.reload()
+        #expect(try await m.names("foundry:dinamo") == m.names(""))
+        #expect(try await m.names("foundry:grilli").isEmpty)
     }
 }

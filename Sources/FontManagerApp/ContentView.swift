@@ -168,6 +168,7 @@ struct LibraryHead: View {
                 }
                 Spacer(minLength: 0)
                 SearchHelp()
+                OrderButton()
                 ColorButton()
                 FilterButton()
             }.padding(.horizontal, UI.margin).padding(.bottom, 14)
@@ -181,10 +182,21 @@ struct LibraryHead: View {
     }
 }
 
+/// Reihenfolge der Familien
+struct OrderButton: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        Menu {
+            Picker("Ordnen nach", selection: Binding(get: { model.order }, set: { model.order = $0 })) { ForEach(RowOrder.allCases, id: \.self) { Text($0.title).tag($0) } }.pickerStyle(.inline)
+        } label: { Label("Reihenfolge", systemImage: "arrow.up.arrow.down") }
+            .menuStyle(.button).buttonStyle(FlatButton(shape: .round, inverse: model.order != .name)).menuIndicator(.hidden).help("Ordnen nach Name oder Foundry").accessibilityValue(model.order.title)
+    }
+}
+
 struct SearchHelp: View {
     @State private var shown = false
     private let examples = [("tag:elegant NICHT tag:trial", "Tags verknüpfen mit UND, ODER, NICHT"), ("gewicht:300-500", "Strichstärke von bis"),
-                            ("format:otf", "Dateiformat"), ("achse:wght", "Variable Schriften mit dieser Achse"), ("form:serif", "serif, slab, sans, script"),
+                            ("foundry:dinamo", "Name der Type-Foundry"), ("format:otf", "Dateiformat"), ("achse:wght", "Variable Schriften mit dieser Achse"), ("form:serif", "serif, slab, sans, script"),
                             ("merkmal:kontrastreich", "schmal, breit, gleichmäßig, große-x-höhe …"), ("funktion:smcp", "Mit dieser OpenType-Funktion"), ("schnitte:8-99", "Umfang der Familie"), ("ist:favorit", "Schnitte mit Herz"),
                             ("ordner:Kunde", "Ordnername im Pfad"), ("quelle:adobe", "own, google, installed oder adobe")]
     var body: some View {
