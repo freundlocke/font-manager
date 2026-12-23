@@ -20,8 +20,19 @@ extension FontStore {
         try db.write { db in
             for (id, f) in forms where try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM face WHERE id=?)", arguments: [id]) == true {
                 let m = f.metrics
-                try db.execute(sql: "INSERT OR REPLACE INTO face_form VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", arguments: [
-                    id, Classify.version, f.form.rawValue, m?.xHeight, m?.stem, m?.contrast, m?.width, m?.serif, m?.slab, f.note, f.features.joined(separator: " "), f.weight])
+                try db.execute(sql: "INSERT OR REPLACE INTO face_form VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", arguments: [
+                    id, Classify.version, f.form.rawValue, m?.xHeight, m?.stem, m?.contrast, m?.width, m?.serif, m?.slab, f.note, f.features.joined(separator: " "), f.weight, f.style?.style.rawValue, f.style?.certainty])
+            }
+        }
+    }
+
+    /// Legt die Stilklasse einer Familie fest. Nil nimmt die Festlegung zurück, dann gilt wieder der Vorschlag.
+    public func setStyle(_ families: [String], _ style: StyleClass?, actor: String = "Nutzer") throws {
+        let what = families.count == 1 ? families[0] : "\(families.count) Familien"
+        try perform(style.map { "\(what) ist \($0.label)" } ?? "\(what): Stil wieder automatisch", actor: actor) { db in
+            for f in families {
+                try db.execute(sql: "DELETE FROM style_choice WHERE family=?", arguments: [f])
+                if let style { try db.execute(sql: "INSERT INTO style_choice(family, style) VALUES(?,?)", arguments: [f, style.rawValue]) }
             }
         }
     }

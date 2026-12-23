@@ -100,8 +100,9 @@ extension FontBridge {
 
     public static let tools: [ToolSpec] = [
         ToolSpec(name: "search_fonts", description: """
-        Sucht Schriftfamilien in der Bibliothek. Leere Suche liefert alles. Filtersprache: Wörter suchen im Namen; Felder tag:, familie:, format:, achse:, ordner:, set:, \
-        quelle:own|google|installed|adobe, gewicht:300-500, ist:variabel|aktiv|kursiv|mono|favorit; Verknüpfung UND, ODER, NICHT, Klammern, Anführungszeichen für Leerzeichen.
+        Sucht Schriftfamilien in der Bibliothek. Leere Suche liefert alles. Filtersprache: Wörter suchen im Namen; Felder tag:, familie:, foundry:, format:, achse:, ordner:, set:, \
+        quelle:own|google|installed|adobe, gewicht:300-500, ist:variabel|aktiv|kursiv|mono|favorit, \
+        stil:renaissance|barock|didone|egyptienne|grotesk|geometrisch|humanistisch|monospace|schreibschrift|handschrift|fraktur|display|symbol|unsicher; Verknüpfung UND, ODER, NICHT, Klammern, Anführungszeichen für Leerzeichen.
         """, schema: schema(["query": ("string", "Filter, z. B. tag:elegant NICHT ist:mono"), "limit": ("integer", "Höchstzahl, Standard 50, höchstens 500")]), readOnly: true),
         ToolSpec(name: "get_font", description: "Alle Schnitte einer Familie mit PostScript-Name, Stil, Version, Format, Quelle, Zustand, Tags und Sets.",
                  schema: schema(["family": ("string", "Familienname")], required: ["family"]), readOnly: true),

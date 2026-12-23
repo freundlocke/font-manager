@@ -46,6 +46,11 @@ public struct Catalog: Sendable {
     public private(set) var byName: [String: [Int]] = [:]
     /// Form je Familie
     public private(set) var forms: [String: FaceForm] = [:]
+    /// Stilklasse je Familie: deine Festlegung, sonst der Vorschlag aus allen passenden Schnitten
+    public var styles: [String: StyleGuess] { choices.isEmpty ? guesses : guesses.merging(choices) { _, mine in mine } }
+    public func style(_ family: String) -> StyleGuess? { choices[family] ?? guesses[family] }
+    private var guesses: [String: StyleGuess] = [:]
+    private var choices: [String: StyleGuess] = [:]
     /// Foundry je Familie in einheitlicher Schreibweise. Fehlt, wenn die Datei keine nennt
     public private(set) var foundries: [String: String] = [:]
     /// PostScript-Namen der Schnitte mit Herz
@@ -73,7 +78,7 @@ public struct Catalog: Sendable {
     init(_ db: Database) throws {
         let rows = try Row.fetchCursor(db, sql: """
         SELECT face.id, fileId, idx, file.path, rootId, kind, format, sha256, status, available, paused, psName, family, style, fullName, face.version, COALESCE(m.weight, face.weight), italic, mono, glyphs, axes,
-          form, xHeight, stem, contrast, width, serif, slab, note, features, m.weight, COALESCE(face.foundry, '')
+          form, xHeight, stem, contrast, width, serif, slab, note, features, m.weight, COALESCE(face.foundry, ''), m.class, certainty
         FROM face JOIN file ON file.id=fileId JOIN root ON root.id=rootId LEFT JOIN face_form m ON m.faceId=face.id
         WHERE status<>'missing' AND paused=0 ORDER BY family COLLATE NOCASE, 17, italic, psName, file.path
         """)
@@ -92,6 +97,7 @@ public struct Catalog: Sendable {
         for (name, list) in byFamily {
             let all = list.map { faces[$0] }
             forms[name] = Self.leading(all)
+            guesses[name] = Self.vote(all)
             styleCount[name] = Set(all.filter { !$0.format.isWebFont }.map(\.psName)).count
         }
         var raw: [String: String] = [:]
@@ -106,7 +112,17 @@ public struct Catalog: Sendable {
         let features: String = r[29]
         return FaceForm(form: FontForm(rawValue: f) ?? .unclear,
                         metrics: x.map { FaceMetrics(xHeight: $0, stem: r[23], contrast: r[24], width: r[25], serif: r[26], slab: r[27]) },
-                        note: r[28], features: features.split(separator: " ").map(String.init), weight: r[30])
+                        note: r[28], features: features.split(separator: " ").map(String.init), weight: r[30],
+                        style: (r[32] as String?).flatMap(StyleClass.init).map { StyleGuess($0, r[33] ?? 0) })
+    }
+
+    /// Alle aufrechten Schnitte mittlerer Strichstärke stimmen ab, gewichtet mit ihrer Sicherheit. Hat eine Familie Teile mit und ohne Serifen,
+    /// sinkt die Sicherheit und die App sagt „unsicher“.
+    private static func vote(_ faces: [CatalogFace]) -> StyleGuess? {
+        let known = faces.filter { $0.form?.style != nil }, upright = known.filter { !$0.italic }, normal = upright.filter { (300...600).contains($0.weight) }
+        let voters = [normal, upright, known].first { !$0.isEmpty } ?? []
+        let sums = voters.reduce(into: [StyleClass: Double]()) { s, f in if let g = f.form?.style { s[g.style, default: 0] += g.certainty } }
+        return sums.max { ($0.value, $1.key.rawValue) < ($1.value, $0.key.rawValue) }.map { StyleGuess($0.key, $0.value / Double(voters.count)) }
     }
 
     /// Eine Familie hat eine Form. Es zählt der Schnitt mit normaler Strichstärke, denn an ganz feinen und ganz fetten lassen sich Serifen schlecht messen.
@@ -121,6 +137,8 @@ public struct Catalog: Sendable {
         assignments = [:]
         members = [:]
         favorites = Set(try String.fetchAll(db, sql: "SELECT psName FROM favorite"))
+        choices = [:]
+        for r in try Row.fetchAll(db, sql: "SELECT family, style FROM style_choice") { if let s = StyleClass(rawValue: r[1]) { choices[r[0]] = StyleGuess(s, 1, manual: true) } }
         tags = try Tag.fetchAll(db, sql: "SELECT id, name, grp FROM tag ORDER BY grp, name COLLATE NOCASE")
         tagIDs = Dictionary(uniqueKeysWithValues: tags.map { (Self.nameKey($0.name), $0.id) })
         sets = try FontSet.fetchAll(db, sql: "SELECT * FROM font_set ORDER BY position, name COLLATE NOCASE")
@@ -215,6 +233,7 @@ public struct Catalog: Sendable {
         case .favorite: favorites.contains(f.psName)
         case .weight(let a, let b): f.weight >= a && f.weight <= b
         case .form(let x): forms[f.family]?.form == x
+        case .style(let s): style(f.family)?.sure == s
         case .trait(let t): f.form?.traits.contains(t) ?? false
         case .feature(let t): f.form?.features.contains(t) ?? false
         case .styles(let a, let b): (a...max(a, b)).contains(styleCount[f.family] ?? 0)

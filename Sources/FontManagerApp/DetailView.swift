@@ -87,7 +87,7 @@ struct DetailView: View {
     private func info(_ faces: [CatalogFace]) -> String {
         let n = Set(faces.map(\.psName)).count, form = model.catalog.forms[family]?.form
         var t: [String] = []
-        if let form, form != .unclear { t.append(form.label) }
+        if let c = model.catalog.style(family)?.sure { t.append(c.label) } else if let form, form != .unclear { t.append(form.label) }
         t.append(UI.count(n, "Schnitt", "Schnitte"))
         if faces.contains(where: { !$0.axes.isEmpty }) { t.append("Variable") }
         return (t + Set(faces.map(\.kind.label)).sorted() + Set(faces.map { $0.format.rawValue.uppercased() }).sorted()).joined(separator: " · ")
@@ -425,6 +425,12 @@ struct FontDetailsView: View {
                     }
                 }
                 VStack(spacing: 0) {
+                    HStack(alignment: .firstTextBaseline, spacing: 14) {
+                        Text("Klasse").font(.system(size: 12)).opacity(0.55).frame(width: compact ? 96 : 150, alignment: .leading)
+                        StyleMenu(family: face.family, size: 12.5)
+                        Spacer(minLength: 0)
+                    }.padding(.vertical, 8)
+                    Rectangle().fill(signal.text.opacity(0.1)).frame(height: 1)
                     ForEach(Array(rows.enumerated()), id: \.offset) { idx, item in
                         VStack(alignment: .leading, spacing: 0) {
                             if idx > 0 { Rectangle().fill(signal.text.opacity(0.1)).frame(height: 1) }

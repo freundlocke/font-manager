@@ -6,7 +6,8 @@ import Foundation
 import Testing
 @testable import FontManagerCore
 
-@Suite("F13 Formanalyse") struct FormTests {
+/// Nacheinander: Jede Systemschrift fragt den Schriftdienst von macOS. Gleichzeitig belegten die Anfragen alle Threads, und der ganze Testlauf stand.
+@Suite("F13 und F14 Formanalyse", .serialized) struct FormTests {
     /// Systemschrift nach PostScript-Namen. Liefert nichts, wenn macOS sie durch eine andere ersetzt
     private func font(_ name: String) throws -> CTFont {
         let f = CTFontCreateWithName(name as CFString, 1000, nil)
@@ -103,5 +104,46 @@ import Testing
         try await m.reload()
         #expect(try await m.names("foundry:dinamo") == m.names(""))
         #expect(try await m.names("foundry:grilli").isEmpty)
+    }
+
+    // MARK: F14 Stil-Sortierung
+
+    @Test("F14 Klassen bekannter Systemschriften", arguments: [
+        ("Didot", StyleClass.didone), ("BodoniSvtyTwoITCTT-Book", .didone), ("Baskerville", .barock), ("Rockwell-Regular", .egyptienne), ("Helvetica", .grotesk),
+        ("Futura-Medium", .geometrisch), ("GillSans", .humanistisch), ("Menlo-Regular", .monospace), ("ZapfDingbatsITC", .symbol), ("SnellRoundhand", .schreibschrift),
+    ])
+    func styles(_ name: String, _ expected: StyleClass) throws {
+        let f = try font(name), g = Classify.form(f, name: name, family: CTFontCopyFamilyName(f) as String, os2: nil, features: []).style
+        #expect(g?.sure == expected, "\(g?.label ?? "nichts")")
+    }
+
+    @Test("14.2 Unter 60 Prozent heißt es unsicher")
+    func unsure() {
+        let low = StyleGuess(.grotesk, 0.599), high = StyleGuess(.grotesk, 0.6)
+        #expect(low.sure == nil && low.label.hasPrefix("unsicher") && low.percent == 59)
+        #expect(high.sure == .grotesk && high.label == "Grotesk (automatisch, 60 %)")
+        #expect(StyleGuess(.didone, 1, manual: true).label.contains("von dir"))
+    }
+
+    @Test("14.3 Deine Festlegung übersteht eine neue Messung, gewinnt immer und lässt sich zurücknehmen")
+    func manual() async throws {
+        let s = try Sandbox(), m = try await s.manager()
+        try await m.measureForms()
+        let family = try #require(await m.catalog.byFamily.keys.sorted().first), before = await m.catalog.style(family)
+        try await m.edit { try $0.setStyle([family], .fraktur) }
+        #expect(await m.catalog.style(family)?.manual == true)
+        #expect(try await m.names("stil:fraktur").contains(family))
+        // Neues Verfahren: alles gilt wieder als ungemessen
+        try await m.store.db.write { try $0.execute(sql: "UPDATE face_form SET version=0, class='didone', certainty=1") }
+        #expect(try await m.measureForms() > 0)
+        #expect(await m.catalog.style(family)?.sure == .fraktur)
+        #expect(String(decoding: try await m.exportJSON(), as: UTF8.self).contains("\"fraktur\""))
+        try await m.edit { _ = try $0.undo() }
+        #expect(await m.catalog.style(family) == before)
+        try await m.edit { try $0.setStyle([family], .fraktur) }
+        try await m.edit { try $0.setStyle([family], nil) }
+        #expect(await m.catalog.style(family) == before)
+        await #expect(throws: (any Error).self) { _ = try await m.names("stil:gibtsnicht") }
+        await #expect(throws: Never.self) { _ = try await m.names("stil:unsicher") }
     }
 }

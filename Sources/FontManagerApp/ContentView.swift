@@ -196,7 +196,7 @@ struct OrderButton: View {
 struct SearchHelp: View {
     @State private var shown = false
     private let examples = [("tag:elegant NICHT tag:trial", "Tags verknüpfen mit UND, ODER, NICHT"), ("gewicht:300-500", "Strichstärke von bis"),
-                            ("foundry:dinamo", "Name der Type-Foundry"), ("format:otf", "Dateiformat"), ("achse:wght", "Variable Schriften mit dieser Achse"), ("form:serif", "serif, slab, sans, script"),
+                            ("foundry:dinamo", "Name der Type-Foundry"), ("format:otf", "Dateiformat"), ("achse:wght", "Variable Schriften mit dieser Achse"), ("stil:grotesk", "renaissance, barock, didone, egyptienne, geometrisch, humanistisch …, unsicher"), ("form:serif", "serif, slab, sans, script"),
                             ("merkmal:kontrastreich", "schmal, breit, gleichmäßig, große-x-höhe …"), ("funktion:smcp", "Mit dieser OpenType-Funktion"), ("schnitte:8-99", "Umfang der Familie"), ("ist:favorit", "Schnitte mit Herz"),
                             ("ordner:Kunde", "Ordnername im Pfad"), ("quelle:adobe", "own, google, installed oder adobe")]
     var body: some View {

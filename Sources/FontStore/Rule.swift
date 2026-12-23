@@ -24,6 +24,8 @@ public indirect enum Rule: Codable, Hashable, Sendable {
     case weight(Int, Int)
     /// Gemessene Form der Familie
     case form(FontForm)
+    /// Stilklasse der Familie. Nil steht für unsicher oder unbekannt
+    case style(StyleClass?)
     case trait(FontTrait)
     /// OpenType-Funktion, zum Beispiel smcp
     case feature(String)
@@ -45,6 +47,7 @@ public struct RuleSyntaxError: LocalizedError { public let errorDescription: Str
 
 /// Liest Filter in Textform, zum Beispiel: `tag:"Kunde A" UND tag:elegant, NICHT tag:trial`
 /// Felder: tag, familie, foundry, format, achse, ordner, set, quelle, gewicht (300-500), ist (variabel, aktiv, kursiv, mono, favorit),
+/// stil (renaissance, barock, didone, egyptienne, grotesk, geometrisch, humanistisch, monospace, schreibschrift, handschrift, fraktur, display, symbol, unsicher),
 /// form (serif, slab, sans, script, unclear), merkmal (schmal, breit, kontrastreich …), funktion (smcp), schnitte (8-99)
 /// Verknüpfung: UND (auch Leerzeichen oder Komma), ODER, NICHT (auch -), Klammern
 public struct RuleParser {
@@ -147,6 +150,10 @@ public struct RuleParser {
         case "form":
             guard let f = FontForm(rawValue: value.lowercased()) else { throw RuleSyntaxError(errorDescription: "Unbekannte Form: \(value) (\(FontForm.allCases.map(\.rawValue).joined(separator: ", ")))") }
             return .form(f)
+        case "stil", "style":
+            if value.lowercased() == "unsicher" { return .style(nil) }
+            guard let s = StyleClass(rawValue: value.lowercased()) else { throw RuleSyntaxError(errorDescription: "Unbekannter Stil: \(value) (\(StyleClass.allCases.map(\.rawValue).joined(separator: ", ")), unsicher)") }
+            return .style(s)
         case "merkmal":
             guard let t = FontTrait(rawValue: value.lowercased()) else { throw RuleSyntaxError(errorDescription: "Unbekanntes Merkmal: \(value) (\(FontTrait.allCases.map(\.rawValue).joined(separator: ", ")))") }
             return .trait(t)

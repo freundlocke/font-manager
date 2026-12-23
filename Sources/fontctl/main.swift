@@ -1,6 +1,7 @@
 import AppKit
 import FontActivation
 import FontIntegrations
+import FontAnalysis
 import FontLibrary
 import FontManagerCore
 import FontPreview
@@ -17,8 +18,9 @@ Bibliothek   ordner | ordner-dazu <pfad> [own|google] | ordner-weg <nr> | pause 
 Google       google-schluessel (fragt den Schlüssel ab, prüft und sichert ihn) | google-katalog (lädt den Katalog neu) | google [suchtext] | google-laden <familie> [--statisch] [--an] [--dauerhaft]
 Suche        suche <filter>          z. B.  suche 'tag:"Kunde A" UND tag:elegant, NICHT tag:trial'
              Felder: tag familie foundry format achse ordner set quelle gewicht:300-500 ist:variabel|aktiv|kursiv|mono|favorit
-             form:serif|slab|sans|script|unclear merkmal:schmal|breit|kontrastreich|… funktion:smcp schnitte:8-99
+             stil:renaissance|barock|didone|…|unsicher form:serif|slab|sans|script|unclear merkmal:schmal|breit|kontrastreich|… funktion:smcp schnitte:8-99
 Formen       foundries | messen (misst neue Schnitte) | formen [filter] (Form und Messwerte je Familie)
+Stil         stile [filter] (Stilklasse je Familie mit Sicherheit) | stil <klasse|auto> <filter> (selbst festlegen)
 Aktivieren   an <filter> [--dauerhaft] [--ersetzen|--auslassen] [--ja]      aus <filter>
              datei-an <pfad> [--dauerhaft] [--ersetzen]    bevorzugen <pfad>    notausgang
 Tags         tags | tag <name> <filter> [--gruppe g] | tag-weg <name> <filter> | tag-name <alt> <neu> | tag-loeschen <name>
@@ -274,6 +276,15 @@ do {
             guard let x = c.forms[f.name] else { print(f.name, "noch nicht gemessen", separator: "\t"); continue }
             print(f.name, x.form.label, x.traits.map(\.label).joined(separator: ", "), x.metrics.map { String(format: "Kontrast %.2f  Breite %.2f  x-Höhe %.2f  Strich %.3f", $0.contrast, $0.width, $0.xHeight, $0.stem) } ?? "nicht messbar: \(x.note ?? "")", separator: "\t")
         }
+    case "stile":
+        let c = await m.catalog
+        for f in c.families(try await m.parse(args.joined(separator: " "))) { print(f.name, c.style(f.name)?.label ?? "unbekannt", separator: "\t") }
+    case "stil":
+        let name = arg(0, "Klasse"), found = catalog.families(try await m.parse(args.dropFirst().joined(separator: " "))).map(\.name)
+        guard !found.isEmpty, args.count > 1 else { fail("Nichts gefunden") }
+        guard let s = StyleClass(rawValue: name) ?? (name == "auto" ? .symbol : nil) else { fail("Klassen: \(StyleClass.allCases.map(\.rawValue).joined(separator: ", ")), auto") }
+        try await m.edit { try $0.setStyle(found, name == "auto" ? nil : s) }
+        print("\(found.count) Familien")
     case "glyphen":
         let g = FontHandle.search(args.dropFirst().joined(separator: " "), in: font(arg(0, "Schnitt")).glyphs())
         for x in g { print(x.id, x.character ?? "–", x.unicodeText ?? "ohne Unicode", x.name, separator: "\t") }

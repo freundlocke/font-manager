@@ -1,5 +1,6 @@
 import AppKit
 import FontActivation
+import FontAnalysis
 import FontManagerCore
 import FontStore
 import SwiftUI
@@ -193,7 +194,8 @@ struct RowArt: View {
     var body: some View {
         let _ = loaded, tone = model.colorMode == .none ? nil : model.tone(row.name).0
         Canvas { c, area in draw(c, area, tone) }
-            .task(id: row.name) {
+            // An der Datei, nicht am Namen: Ein Filter kann derselben Familie einen anderen Schnitt als Probe geben
+            .task(id: row.probe?.id) {
                 guard let f = row.probe, FontCache.ready(f, 12) == nil, !FontCache.isBroken(f) else { return }
                 await Task.detached(priority: .userInitiated) { _ = FontCache.load(f) }.value
                 loaded += 1
@@ -403,6 +405,37 @@ struct FaceLine: View {
     }
 }
 
+/// Alle Stilklassen zur Wahl. Deine Festlegung gewinnt immer, „Automatisch“ nimmt sie zurück
+struct StyleChoices: View {
+    @Environment(AppModel.self) private var model
+    let families: [String]
+    var body: some View {
+        let now = families.count == 1 ? model.catalog.style(families[0]) : nil, list = families
+        Button { model.edit { try $0.setStyle(list, nil) } } label: { if now?.manual == false { Label("Automatisch", systemImage: "checkmark") } else { Text("Automatisch") } }
+        Divider()
+        ForEach(StyleClass.allCases, id: \.self) { s in
+            Button { model.edit { try $0.setStyle(list, s) } } label: { if now?.manual == true, now?.style == s { Label(s.label, systemImage: "checkmark") } else { Text(s.label) } }
+        }
+    }
+}
+
+/// Zeigt die Klasse samt Herkunft und lässt sie ändern
+struct StyleMenu: View {
+    @Environment(AppModel.self) private var model
+    let family: String
+    var size: CGFloat = 14
+    var body: some View {
+        let s = model.catalog.style(family)
+        Menu { StyleChoices(families: [family]) } label: {
+            HStack(spacing: 5) {
+                Text(s.map { $0.sure == nil ? "Unsicher" : $0.style.label } ?? "Unbekannt").font(.system(size: size, weight: .medium))
+                if let s { Text(s.manual ? "von dir" : s.sure == nil ? "eher \(s.style.label), \(s.percent) %" : "automatisch, \(s.percent) %").font(.system(size: 11.5)).opacity(0.55).monospacedDigit() }
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold)).opacity(0.45)
+            }.lineLimit(1).contentShape(Rectangle())
+        }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().help("Klasse selbst festlegen").accessibilityLabel("Klasse, \(s?.label ?? "unbekannt")")
+    }
+}
+
 /// Rechtsklick auf eine Familie. Gehört sie zur Auswahl, gilt alles für die ganze Auswahl.
 struct FamilyMenu: View {
     @Environment(AppModel.self) private var model
@@ -416,6 +449,7 @@ struct FamilyMenu: View {
         if names.count == 1 { Button("Groß ansehen (Doppelklick)", systemImage: "arrow.up.left.and.arrow.down.right") { model.open(family) } }
         Button("Favorit an oder aus", systemImage: "heart") { model.toggleFavorite(model.faceNames(names)) }
         Menu { SetChoices(keys: keys) } label: { Label { Text("Zum Set hinzufügen") } icon: { Image(nsImage: SetIcon.image) } }
+        Menu("Klasse festlegen", systemImage: "character.magnify") { StyleChoices(families: names.sorted()) }
         if case .set(let id) = model.section, model.catalog.set(id)?.isSmart == false {
             Button("Aus diesem Set nehmen", systemImage: "rectangle.stack.badge.minus") { model.edit { try $0.remove(keys, fromSet: id) } }
         }

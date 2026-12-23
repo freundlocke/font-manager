@@ -38,9 +38,9 @@ public final class FontStore: Sendable {
     /// Tabellen, deren Änderungen sich rückgängig machen lassen.
     static let undoable = ["tag", "tag_assignment", "font_set", "set_member", "activation_reason", "active_set",
                            "disabled_installed", "font_setting", "preferred_file", "set_excluded",
-                           "favorite", "active_folder", "folder_excluded"]
+                           "favorite", "active_folder", "folder_excluded", "style_choice"]
     /// Erst nach v1 dazugekommen, mit eigener Migration
-    private static let later: Set = ["set_excluded", "favorite", "active_folder", "folder_excluded"]
+    private static let later: Set = ["set_excluded", "favorite", "active_folder", "folder_excluded", "style_choice"]
 
     public init(path: String? = nil) throws {
         var config = Configuration()
@@ -118,6 +118,15 @@ public final class FontStore: Sendable {
         m.registerMigration("v6") { db in
             // Type-Foundry (Hersteller / Designer) für Farbgruppierung und Details. NULL heißt noch nicht ausgelesen.
             try db.execute(sql: "ALTER TABLE face ADD COLUMN foundry TEXT")
+        }
+        m.registerMigration("v7") { db in
+            // Stilklasse (F14): Vorschlag je Schnitt, deine Festlegung je Familie. Sie hängt am Namen und übersteht jede neue Messung.
+            try db.execute(sql: """
+            ALTER TABLE face_form ADD COLUMN class TEXT;
+            ALTER TABLE face_form ADD COLUMN certainty REAL;
+            CREATE TABLE style_choice(family TEXT NOT NULL UNIQUE, style TEXT NOT NULL);
+            """)
+            try Self.createUndoTriggers(db, "style_choice")
         }
         try m.migrate(db)
     }

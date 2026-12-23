@@ -30,8 +30,11 @@ public struct FaceForm: Codable, Sendable, Hashable {
     public var features: [String]
     /// Strichstärke von 1 bis 1000. Bei variablen Schriften aus der Achse, denn die Datei nennt für alle Instanzen nur einen Wert
     public var weight: Int?
+    /// Stilklasse als automatischer Vorschlag (F14)
+    public var style: StyleGuess?
 
-    public init(form: FontForm, metrics: FaceMetrics? = nil, note: String? = nil, features: [String] = [], weight: Int? = nil) {
+    public init(form: FontForm, metrics: FaceMetrics? = nil, note: String? = nil, features: [String] = [], weight: Int? = nil, style: StyleGuess? = nil) {
+        self.style = style
         self.form = form; self.metrics = metrics; self.note = note; self.features = features; self.weight = weight
     }
 
@@ -47,7 +50,7 @@ public struct FaceForm: Codable, Sendable, Hashable {
 
 public enum Classify {
     /// Fassung des Verfahrens. Steigt sie, misst die App neu.
-    public static let version = 1
+    public static let version = 2
 
     /// Wert der Gewichtsachse dieser Instanz
     static func axisWeight(_ font: CTFont) -> Int? {
@@ -60,7 +63,7 @@ public enum Classify {
 
     /// Angaben in der Datei gehen vor, wenn sie eine Schreibschrift nennen; sonst entscheidet die gemessene Form.
     /// - Parameter os2: Tabelle OS/2, darin Familienklasse (Byte 30) und PANOSE (ab Byte 32)
-    public static func form(_ font: CTFont, name: String, os2: [UInt8]?, features: [String]) -> FaceForm {
+    public static func form(_ font: CTFont, name: String, family title: String? = nil, os2: [UInt8]?, features: [String]) -> FaceForm {
         let panose = os2.flatMap { $0.count >= 42 ? Array($0[32..<42]) : nil } ?? []
         let family = os2.flatMap { $0.count > 30 ? $0[30] : nil } ?? 0
         let words = Set(name.lowercased().split { !$0.isLetter }.map(String.init))
@@ -69,10 +72,10 @@ public enum Classify {
         switch Measure.measure(font) {
         case .unmeasurable(let why):
             let foot = Measure.foot(font)
-            return FaceForm(form: script ? .script : foot.map { $0.serif < 1.35 ? .sans : $0.slab >= 0.6 ? .slab : .serif } ?? .unclear, note: why, features: features, weight: weight)
+            return FaceForm(form: script ? .script : foot.map { $0.serif < 1.35 ? .sans : $0.slab >= 0.6 ? .slab : .serif } ?? .unclear, note: why, features: features, weight: weight, style: style(font, family: title ?? name, os2: os2, metrics: nil))
         case .ok(let m):
             let form: FontForm = script ? .script : m.serif < 1.35 ? .sans : m.slab >= 0.5 && m.contrast < 2 ? .slab : .serif
-            return FaceForm(form: form, metrics: m, features: features, weight: weight)
+            return FaceForm(form: form, metrics: m, features: features, weight: weight, style: style(font, family: title ?? name, os2: os2, metrics: m))
         }
     }
 }

@@ -147,10 +147,17 @@ struct Raster {
     }
     func horizontal(at y: CGFloat) -> [Double] { spans(row: y).map(\.length) }
 
-    func vertical(at x: CGFloat, from: CGFloat = -.infinity, to: CGFloat = .infinity) -> [Double] {
+    func spans(column x: CGFloat) -> [Range<CGFloat>] {
         let col = Int(((x - origin.x) * Measure.scale).rounded())
         guard col >= 0, col < w else { return [] }
-        return spans((0..<h).map { filled(col, $0) }, origin.y).filter { $0.lowerBound >= from && $0.lowerBound <= to }.map(\.length)
+        return spans((0..<h).map { filled(col, $0) }, origin.y)
+    }
+    func vertical(at x: CGFloat, from: CGFloat = -.infinity, to: CGFloat = .infinity) -> [Double] {
+        spans(column: x).filter { $0.lowerBound >= from && $0.lowerBound <= to }.map(\.length)
+    }
+    func hit(_ p: CGPoint) -> Bool {
+        let x = Int(((p.x - origin.x) * Measure.scale).rounded()), y = Int(((p.y - origin.y) * Measure.scale).rounded())
+        return x >= 0 && x < w && y >= 0 && y < h && filled(x, y)
     }
 
     private func spans(_ line: [Bool], _ start: CGFloat) -> [Range<CGFloat>] {

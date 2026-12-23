@@ -30,7 +30,7 @@ extension FontManager {
     private static func form(_ f: FontStore.Unmeasured) -> FaceForm {
         guard let h = try? FontHandle(path: f.path, index: f.idx) else { return FaceForm(form: .unclear, note: "nicht lesbar") }
         let t = h.tables
-        return Classify.form(h.font, name: "\(f.family) \(f.style)", os2: t.table("OS/2"), features: t.features.map(\.tag).sorted())
+        return Classify.form(h.font, name: "\(f.family) \(f.style)", family: f.family, os2: t.table("OS/2"), features: t.features.map(\.tag).sorted())
     }
 
     /// Liest die Type-Foundry für bestehende Schnitte nach, die vor Schema v6 eingelesen wurden.

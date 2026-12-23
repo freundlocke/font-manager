@@ -192,6 +192,7 @@ struct StageOverview: View {
         let weights = faces.filter { !$0.italic }.map(\.weight), axes = Set(faces.flatMap(\.axes))
         var out: [Fact] = []
         if let f = form, f.form != .unclear { out.append(Fact(icon: "paintbrush", label: "Stil", value: f.form.label)) }
+        out.append(Fact(icon: "character.magnify", label: "Klasse", value: ""))
         let foundry = model.familyFoundry(family)
         if !foundry.isEmpty { out.append(Fact(icon: "building.2", label: "Foundry", value: foundry)) }
         let italics = faces.filter(\.italic).count
@@ -240,10 +241,10 @@ struct StageOverview: View {
                         ForEach(facts) { f in
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(f.label).font(.system(size: 11.5)).opacity(0.55)
-                                Text(f.value).font(.system(size: 14, weight: .medium)).lineLimit(2)
+                                if f.label == "Klasse" { StyleMenu(family: family) } else { Text(f.value).font(.system(size: 14, weight: .medium)).lineLimit(2) }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .accessibilityElement(children: .combine)
+                            .accessibilityElement(children: f.label == "Klasse" ? .contain : .combine)
                         }
                     }
                     if !sets.isEmpty {
