@@ -1,10 +1,10 @@
 # Übergabe
 
-Stand: 18.12.2026, 91 automatische Tests und die Klickprobe bestanden. Diese Datei ist der Einstieg für jede neue Sitzung, egal mit welchem Programm.
+Stand: 24.12.2026, 112 automatische Tests, Klickprobe und Zeigerprobe bestanden. Diese Datei ist der Einstieg für jede neue Sitzung, egal mit welchem Programm.
 
 ## Wo was liegt
 
-- Code: dieser Ordner, Branch `phase-2`. Nur lokal, kein Remote.
+- Code: dieser Ordner, Branch `indesign-auto`. Nur lokal, kein Remote.
 - Planungsordner: Der Pfad steht in `CLAUDE.local.md` (bewusst nicht in Git, weil das Repository öffentlich werden soll). Öffne die Dateien dort bei Bedarf:
   - `PHASENPLAN.md`: Stand, Nachweise, Checklisten, offene Entscheidungen. Bitte aktuell halten.
   - `STAND-UND-VERGLEICH.md`: jede Anforderung mit Status, dazu der Vergleich mit anderen Fontmanagern.
@@ -14,8 +14,7 @@ Stand: 18.12.2026, 91 automatische Tests und die Klickprobe bestanden. Diese Dat
 
 ## Git
 
-- `main`: Phase 1. `phase-2`: sieben Commits weiter.
-- **Nicht committet:** die ganze neue Oberfläche, die Formmerkmale (`FontAnalysis`), diese Übergabe. Vor größeren Änderungen mit Felix klären, ob er committen will, sonst gibt es keinen Weg zurück.
+- `main`: Phase 1. `phase-2`, darauf `indesign-auto`: alles Weitere, committet, nichts hochgeladen.
 
 ## Befehle
 
@@ -34,8 +33,8 @@ Nur Command Line Tools, kein Xcode. Probeläufe der App (`klicks`, `fenster`, `a
 |---|---|
 | 0 Risikotests | Fertig bis auf Abmelde-Test, Neustart der Creative Cloud, Affinity |
 | 1 Kern (F1 bis F8) | Gebaut und getestet. Offen: kurze Prüfungen durch Felix, Umstieg von FontBase |
-| 2 Quellen, Suche, KI (F10 bis F14, F18) | Adobe, Google, MCP-Server und Formmerkmale gebaut. Offen: F14, F18, echter Google-Download |
-| 3 Integrationen (F15 bis F17) | Nicht begonnen, kein App-Code. Wege in Phase 0 belegt |
+| 2 Quellen, Suche, KI (F10 bis F14, F18) | Adobe, Google, MCP-Server und Formmerkmale gebaut. Dazu Stil-Klassen (F14). Offen: 14.1 durch Felix, F18, echter Google-Download |
+| 3 Integrationen (F15 bis F17) | InDesign gebaut (F15 Weg 2) und mit Testdokument geprüft. Rest nicht begonnen |
 | 4 Oberfläche (F9) | Auf Felix' Wunsch weitgehend vorgezogen, vierte Fassung |
 
 | Anforderung | Stand |
@@ -49,7 +48,9 @@ Nur Command Line Tools, kein Xcode. Probeläufe der App (`klicks`, `fenster`, `a
 | F10 Google | Nur mit nachgebautem Google getestet |
 | F11 Adobe, F12 MCP | Gebaut, je ein echter Durchlauf offen |
 | F13 Formmerkmale | Stichprobe von 50 Schriften durch Felix offen |
-| F14 Stil, F15 Auto-Aktivierung, F16 Version, F17 Anwenden | Offen |
+| F14 Stil | Gebaut. 14.2 und 14.3 automatisch geprüft, 14.1 braucht Felix' Blick auf 100 Familien |
+| F15 Auto-Aktivierung | InDesign: Testschrift 4,8 s nach dem Öffnen aktiv, Dokument unverändert. Ungeprüft: mehrere fehlende Schriften, offener Dialog „Fehlende Schriften“, 15.4 |
+| F16 Version, F17 Anwenden | Offen |
 | F18 Klartextsuche | Ruht, bis Felix Merkmale und Modell (E12) festlegt |
 
 ## Oberfläche, vierte Fassung
@@ -62,11 +63,10 @@ Nur Command Line Tools, kein Xcode. Probeläufe der App (`klicks`, `fenster`, `a
 
 **Bekannte Schwächen**
 
-- Scrollen der Liste ist nicht durchgehend flüssig. Die Messung (`rollen`) schwankt stark: Mitte 5 bis 6 ms, aber 39 bis 195 von 500 Bildern über 16 ms. Felix will das vorerst so lassen.
+- Rollen (`rollen`, 24.12.): Mitte 5,5 bis 5,9 ms, 1 bis 4 von 500 Bildern über 16 ms. Stöbern und Google-Seite sind nicht gemessen.
 - Nahe am Rand der Kachelwand bleiben die Kacheln beim Verschieben des Fensters nicht ganz stehen, dort bremst der Rand.
 - Im Auswahlfenster schimmern Schriften unten leicht unter der Fußleiste durch.
 - Echtes Trackpad und VoiceOver sind ungeprüft, die Probe ahmt Gesten nur nach.
-- macOS meldet im Probelauf „reentrant operation in its NSTableView delegate“, ohne sichtbare Folge.
 
 ## Offen bei Felix
 

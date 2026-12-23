@@ -71,6 +71,25 @@ struct FoldersView: View {
     }
 }
 
+/// Gruppen mit Überschrift und feinen Linien, im Raster der übrigen Seiten. Als `List` meldete AppKit beim Füllen verschachtelte Zugriffe auf die Tabelle.
+struct Grouped<G: Identifiable, Head: View, Rows: View>: View {
+    let groups: [G]
+    @ViewBuilder let head: (G) -> Head
+    @ViewBuilder let rows: (G) -> Rows
+    var body: some View {
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                ForEach(groups) { g in
+                    VStack(alignment: .leading, spacing: 0) {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) { head(g) }.frame(height: 44).accessibilityElement(children: .contain)
+                        rows(g)
+                    }.padding(.bottom, 20)
+                }
+            }.padding(.horizontal, UI.margin - 6).padding(.vertical, 12)
+        }
+    }
+}
+
 struct DuplicatesView: View {
     @Environment(AppModel.self) private var model
     @State private var groups: [DuplicateGroup] = []
@@ -84,23 +103,22 @@ struct DuplicatesView: View {
         let out = groups.flatMap(leaving), bytes = groups.reduce(Int64(0)) { $0 + $1.size * Int64(leaving($1).count) }
         ToolPage(title: "Doppelte Dateien", text: "Dateien mit exakt gleichem Inhalt. Je Gruppe ist schon ein Exemplar zum Behalten gewählt: das aktive, sonst das im kürzesten Ordnerweg. Mit dem Haken änderst du die Wahl.") {
             if groups.isEmpty { ContentUnavailableView("Keine doppelten Dateien", systemImage: "checkmark.circle") } else {
-                List(groups) { g in
-                    let stay = staying(g), rest = leaving(g)
-                    SwiftUI.Section {
-                        ForEach(g.paths, id: \.self) { p in
-                            HStack(spacing: 12) {
-                                Toggle("\((p as NSString).lastPathComponent) behalten", isOn: Binding(get: { stay.contains(p) }, set: { chosen[g.id] = $0 ? stay.union([p]) : stay.subtracting([p]) }))
-                                    .labelsHidden().disabled(stay == [p]).help(stay == [p] ? "Mindestens ein Exemplar bleibt" : "Behalten")
-                                FileLabel(path: p).opacity(stay.contains(p) ? 1 : 0.55)
-                                Text(stay.contains(p) ? "Bleibt" : "Papierkorb").font(.system(size: 12, weight: .medium)).foregroundStyle(stay.contains(p) ? .primary : .secondary).frame(width: 76, alignment: .leading)
-                            }
-                        }
-                    } header: {
-                        HStack {
-                            Text("\(g.family.count > 1 ? g.family : (g.paths.first.map { ($0 as NSString).lastPathComponent } ?? "Ohne Namen")) · \(g.size.formatted(.byteCount(style: .file)))")
-                            Spacer()
-                            Button("Aufräumen …") { model.askRemoval(rest) }.disabled(rest.isEmpty).help("Nur diese Gruppe aufräumen")
-                        }.padding(.vertical, 4)
+                Grouped(groups: groups) { g in
+                    let rest = leaving(g)
+                    Text(g.family.count > 1 ? g.family : (g.paths.first.map { ($0 as NSString).lastPathComponent } ?? "Ohne Namen")).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                    Text(g.size.formatted(.byteCount(style: .file))).font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Aufräumen …") { model.askRemoval(rest) }.buttonStyle(FlatButton(size: 28)).disabled(rest.isEmpty).help("Nur diese Gruppe aufräumen")
+                } rows: { g in
+                    let stay = staying(g)
+                    ForEach(g.paths, id: \.self) { p in
+                        Hairline()
+                        HStack(spacing: 12) {
+                            Toggle("\((p as NSString).lastPathComponent) behalten", isOn: Binding(get: { stay.contains(p) }, set: { chosen[g.id] = $0 ? stay.union([p]) : stay.subtracting([p]) }))
+                                .labelsHidden().disabled(stay == [p]).help(stay == [p] ? "Mindestens ein Exemplar bleibt" : "Behalten")
+                            FileLabel(path: p).opacity(stay.contains(p) ? 1 : 0.55)
+                            Text(stay.contains(p) ? "Bleibt" : "Papierkorb").font(.system(size: 12, weight: .medium)).foregroundStyle(stay.contains(p) ? .primary : .secondary).frame(width: 76, alignment: .leading)
+                        }.padding(.vertical, 8)
                     }
                 }
             }
@@ -126,15 +144,17 @@ struct RelatedView: View {
     var body: some View {
         ToolPage(title: "Verschiedene Fassungen", text: "Derselbe Schnitt in mehreren Versionen oder Formaten. „Bevorzugen“ legt fest, welche Datei künftig aktiviert wird.") {
             if groups.isEmpty { ContentUnavailableView("Keine verschiedenen Fassungen", systemImage: "checkmark.circle") } else {
-                List(groups) { g in
-                    SwiftUI.Section(g.postScriptName.count > 1 ? g.postScriptName : "Ohne Namen (Webfonts)") {
-                        ForEach(g.variants, id: \.path) { v in
-                            HStack {
-                                Text("\(v.version) · \(v.format.rawValue) · \(v.glyphs) Glyphen").frame(width: 260, alignment: .leading)
-                                FileLabel(path: v.path)
-                                Button("Bevorzugen") { model.prefer(v.path) }
-                            }
-                        }
+                Grouped(groups: groups) { g in
+                    Text(g.postScriptName.count > 1 ? g.postScriptName : "Ohne Namen (Webfonts)").font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                    Spacer()
+                } rows: { g in
+                    ForEach(g.variants, id: \.path) { v in
+                        Hairline()
+                        HStack(spacing: 12) {
+                            Text("\(v.version) · \(v.format.rawValue.uppercased()) · \(v.glyphs) Glyphen").font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary).frame(width: 240, alignment: .leading)
+                            FileLabel(path: v.path)
+                            Button("Bevorzugen") { model.prefer(v.path) }.buttonStyle(FlatButton(size: 28))
+                        }.padding(.vertical, 8)
                     }
                 }
             }

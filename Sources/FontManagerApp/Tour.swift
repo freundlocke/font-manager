@@ -130,7 +130,7 @@ extension AppModel {
         defaults.set(20.0, forKey: "probegroesse.kompakt")
         await click(1373, 143); check("Filter klappen auf", filtersOpen)
         let all = rows.count
-        await click(331, 229); check("Filter Serif", filters.count == 1 && rows.count < all && rows.count > 0, filters.map(\.label))
+        await click(423, 202); check("Filter Serif", filters.count == 1 && rows.count < all && rows.count > 0, filters.map(\.label))
         await click(1373, 143); check("Filter klappen zu", !filtersOpen); filters = []
         view = .compact; check("Liste ist die Ansicht", view == .compact)
         await click(293, row); check("Schalter in der kompakten Liste", (active() > 0) != (a > 0))

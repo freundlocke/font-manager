@@ -43,6 +43,8 @@ Abhängigkeiten laufen nur nach unten. App, `fontctl` und später der MCP-Server
 - `FontStore`: SQLite über GRDB 7, Tags, Sets, Filtersprache (`Rule.swift`), Suche im Arbeitsspeicher (`Catalog.swift`).
 - `FontActivation`: Protokoll `FontSystem` und `CoreTextFontSystem`. Nur hier wird die macOS-Schriftverwaltung verändert.
 - `FontAnalysis`: misst Umrisse (Serifen, Kontrast, Breite, x-Höhe) und ordnet Schnitte ein (`Classify`). Ändert sich das Verfahren, `Classify.version` erhöhen, dann misst die App neu. Lieber „Nicht eingeordnet“ als geraten.
+- Stil-Klassen (F14) stehen in `Style.swift`: erst eindeutige Zeichen, dann Messwerte gegen die Tabelle `Typical`, dann Hinweise aus Name und Datei. Unter 60 % gilt „Unsicher“. Eigene Festlegungen liegen in der Tabelle `style_choice` und bleiben bei neuer Messung stehen.
+- `FontIntegrations`: InDesign über Apple Events, nur lesend. Fehlende Schriften aktiviert die App mit dem Grund `document`. Angesprochen wird die laufende Instanz per Prozessnummer.
 - `FontSources`: Google Fonts. Der Schlüssel steht nur im Schlüsselbund und kommt nie in Meldungen.
 - `FontPreview`: Glyphen, SVG, OpenType, Achsen, Mengentext.
 - `FontLibrary`: Dateien lesen und Ordner beobachten.
@@ -63,7 +65,9 @@ Wichtig beim Ändern:
 - Flach: keine Verläufe, Schatten oder 3D-Effekte. Glas nur an Seitenleiste und Kopf beim Stöbern (`Frost`), die Front der Set-Ordner (`FolderArt`) ist milchig.
 - Die Seitenleiste (`Sidebar.swift`) ist selbst gebaut und steht bündig wie im Finder. Beim Stöbern und in der Großansicht liegt sie über dem Inhalt. Reihenfolge: Bibliothek, Sets, Ordner, Tags, Aufräumen.
 - Akzentfarbe ist das Blau von macOS (`UI.active`): an, gewählt, Hauptknopf. Auf farbigem Grund tritt der Umgebungswert `signal` an seine Stelle. Reine Darstellungswahl bleibt grau (`Segments(quiet: true)`).
-- Drei Ansichten (`ViewMode`): `list` mit Name über der Probe und den Spalten Stil, Strichstärken, Variable, Schnitte; `compact` als Tabelle; `browse` als Kachelwand mit festem Ende, Zoom und Detailstufen. Doppelklick oder ⌥-Klick öffnet die Großansicht (`StageView`: Übersicht, Playground). Die normale Liste hat feine Trennlinien, die kompakte keine.
+- Drei Ansichten (`ViewMode`): `list` mit Name über der Probe und den Spalten Stil, Strichstärken, Variable, Schnitte; `compact` als Tabelle; `browse` als Kachelwand mit festem Ende, Zoom und Detailstufen. Doppelklick oder ⌥-Klick öffnet die Großansicht (`StageView`: Übersicht, Playground). Feine senkrechte Linien trennen die Spalten, der Schalter steht links.
+- Den Zeiger verfolgt die Liste einmal für alle Zeilen (`Board`). `onContinuousHover` je Zeile kostete beim Rollen 12 von 18 ms je Bild.
+- Gruppierte Seiten (Duplikate, ähnliche Schnitte) nehmen `Grouped`, keine `List`: Die meldete verschachtelte Zugriffe auf die Tabelle.
 - Ruhende Listenzeilen zeichnet `RowArt` in einem Stück, Knöpfe entstehen erst unter dem Zeiger. Einzelne Ansichten je Zeile sind beim Rollen zu langsam, ebenso `scrollEdgeEffectStyle` an der Liste.
 - Farbe der Familien kommt immer aus `AppModel.tone` (`Colors.swift`), nie direkt aus der Palette.
 - Filter (`Filters.swift`): ODER innerhalb einer Gruppe, UND zwischen Gruppen.
@@ -75,7 +79,9 @@ Wichtig beim Ändern:
 
 - Tests benutzen nur erzeugte Schriften und `FakeFontSystem`. `RealSystemTests` melden Testschriften kurz bei macOS an und wieder ab.
 - Läufe mit der echten Bibliothek immer mit eigener Datenbank: `FONTMANAGER_DB=/pfad/test.sqlite`. Danach `fontctl notausgang` mit derselben Datenbank.
-- Probeläufe der App: `FONTMANAGER_PROBELAUF=ansichten` wählt jede Familie einmal in allen Reitern und allen Ansichten aus und beendet sich. `FONTMANAGER_PROBELAUF=klicks` schickt dem Fenster Mausklicks und prüft die Wirkung (braucht mindestens ein Set; Scrollbewegungen gehen von Hand an die Empfänger, echtes Trackpad bleibt ungeprüft). `FONTMANAGER_PROBELAUF=rollen` misst die Rechenzeit je Bild beim Rollen. `FONTMANAGER_PROBELAUF=aktivieren` mit `FONTMANAGER_FILTER='ist:mono'` aktiviert viele Schriften, misst und räumt auf. `FONTMANAGER_PROBELAUF=fenster` legt Bilder aller Bereiche, hell und dunkel, in den Ordner `FONTMANAGER_BILD` (braucht die Erlaubnis zur Bildschirmaufnahme; bei gesperrtem Bildschirm zeichnet sich das Fenster selbst, ohne Glas; `FONTMANAGER_NUR=liste,filter` nimmt nur diese Bilder auf). `klicks` und `fenster` aktivieren nur im Speicher (`DemoFontSystem`). Alles nur mit `FONTMANAGER_DB`.
+- Probeläufe der App: `FONTMANAGER_PROBELAUF=ansichten` wählt jede Familie einmal in allen Reitern und allen Ansichten aus und beendet sich. `FONTMANAGER_PROBELAUF=klicks` schickt dem Fenster Mausklicks und prüft die Wirkung (braucht mindestens ein Set; Scrollbewegungen gehen von Hand an die Empfänger, echtes Trackpad bleibt ungeprüft). `FONTMANAGER_PROBELAUF=zeiger` schiebt das Fenster unter dem ruhenden Zeiger durch und prüft die Zeile darunter (nur, wenn niemand am Rechner arbeitet). `FONTMANAGER_PROBELAUF=erlaubnis` fragt nur nach der Freigabe für InDesign. `FONTMANAGER_PROBELAUF=rollen` misst die Rechenzeit je Bild beim Rollen. `FONTMANAGER_PROBELAUF=aktivieren` mit `FONTMANAGER_FILTER='ist:mono'` aktiviert viele Schriften, misst und räumt auf. `FONTMANAGER_PROBELAUF=fenster` legt Bilder aller Bereiche, hell und dunkel, in den Ordner `FONTMANAGER_BILD` (braucht die Erlaubnis zur Bildschirmaufnahme; bei gesperrtem Bildschirm zeichnet sich das Fenster selbst, ohne Glas; `FONTMANAGER_NUR=liste,filter` nimmt nur diese Bilder auf). `klicks` und `fenster` aktivieren nur im Speicher (`DemoFontSystem`). Alles nur mit `FONTMANAGER_DB`.
+- `FormTests` laufen nacheinander (`.serialized`): Gleichzeitiges Öffnen vieler Systemschriften hat die Tests blockiert.
+- Probeläufe mit einer Kopie der App und eigener Bundle-Kennung starten, sonst ändern sie die Einstellungen des Nutzers.
 - Nur Instanzen beenden, die du selbst gestartet hast, per Prozessnummer. Kein `pkill`, der Nutzer kann die App offen haben.
 
 ## Bekannte Fallen
