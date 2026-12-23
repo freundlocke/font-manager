@@ -42,20 +42,28 @@ extension AppModel {
 
     /// Wählt jede Familie einmal in allen Reitern der Detailspalte und beiden Ansichten aus und beendet das Programm. Findet Abstürze der Oberfläche.
     func walkThrough() async {
-        var slowest = (Duration.zero, "")
+        // Sonst bremst macOS den Lauf im Hintergrund auf ein Vielfaches der Zeit
+        let awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical], reason: "Probelauf")
+        defer { ProcessInfo.processInfo.endActivity(awake) }
+        var times: [(Duration, String)] = []
         let old = (view, tab)
-        for (v, t) in [(ViewMode.compact, DetailTab.styles), (.compact, .text), (.compact, .glyphs), (.compact, .details), (.browse, .styles)] {
+        // FONTMANAGER_NUR=text nimmt nur diesen Teil, so laufen mehrere Instanzen nebeneinander
+        let only = ProcessInfo.processInfo.environment["FONTMANAGER_NUR"].map { $0.split(separator: ",").map(String.init) } ?? []
+        for (v, t) in [(ViewMode.compact, DetailTab.styles), (.compact, .text), (.compact, .glyphs), (.compact, .details), (.browse, .styles)] where only.isEmpty || only.contains(v == .browse ? "browse" : "\(t)") {
             (view, tab) = (v, t)
             for row in rows {
                 let t = ContinuousClock.now
                 select(row.name)
                 for _ in 0..<3 { try? await Task.sleep(for: .milliseconds(5)) }
                 let d = ContinuousClock.now - t
-                if d > slowest.0 { slowest = (d, row.name) }
+                times.append((d, row.name))
             }
+            print("✓ \(v) \(t)"); fflush(stdout)
         }
         (view, tab) = old
-        print("Probelauf bestanden: \(rows.count) Familien, langsamste \(slowest.1) mit \(slowest.0)")
+        times.sort { $0.0 > $1.0 }
+        func ms(_ d: Duration) -> String { "\(Int(d / .milliseconds(1))) ms" }
+        print("Probelauf bestanden: \(rows.count) Familien, Mitte \(ms(times[times.count / 2].0)), langsamste \(times.prefix(5).map { "\($0.1) \(ms($0.0))" }.joined(separator: ", "))")
         NSApp.terminate(nil)
     }
 

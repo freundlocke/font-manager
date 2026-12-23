@@ -95,7 +95,8 @@ struct MenuContent: View {
 
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
-    @State private var atLogin = SMAppService.mainApp.status == .enabled
+    // Erst beim Öffnen fragen: SwiftUI legt diese Ansicht bei jeder Auswahl neu an, die Abfrage ans System kostete jedes Mal rund 10 ms
+    @State private var atLogin = false
     @State private var error = ""
     var body: some View {
         Form {
@@ -111,6 +112,6 @@ struct SettingsView: View {
             }
             if !model.inDesignNote.isEmpty { Text(model.inDesignNote).font(.callout).foregroundStyle(.secondary) }
             Button("Notausgang: alles zurücksetzen …") { model.reset() }
-        }.padding().frame(width: 420)
+        }.padding().frame(width: 420).onAppear { atLogin = SMAppService.mainApp.status == .enabled }
     }
 }
