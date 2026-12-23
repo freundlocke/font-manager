@@ -84,6 +84,7 @@ struct MenuContent: View {
                                          set: { $0 ? model.activateSet(s.id, .session) : model.deactivateSet(s.id) }))
         }
         Divider()
+        if !model.inDesignNote.isEmpty { Text(model.inDesignNote); Divider() }
         Button("Letzte Änderung zurücknehmen") { model.undo() }
         Button("Notausgang …") { openWindow(id: "main"); NSApp.activate(); model.reset() }
         Divider()
@@ -103,6 +104,11 @@ struct SettingsView: View {
                 catch { self.error = error.localizedDescription; atLogin = SMAppService.mainApp.status == .enabled }
             }
             if !error.isEmpty { Text(error).foregroundStyle(.red) }
+            Toggle(isOn: Binding(get: { model.watchesInDesign }, set: { model.watchesInDesign = $0 })) {
+                Text("Fehlende Schriften in InDesign aktivieren")
+                Text("Fragt InDesign alle paar Sekunden, welche Schriften in offenen Dokumenten fehlen, und schaltet sie aus deiner Bibliothek ein. Beim Beenden von InDesign gehen sie wieder aus. Beim ersten Mal bittet macOS um Erlaubnis.")
+            }
+            if !model.inDesignNote.isEmpty { Text(model.inDesignNote).font(.callout).foregroundStyle(.secondary) }
             Button("Notausgang: alles zurücksetzen …") { model.reset() }
         }.padding().frame(width: 420)
     }

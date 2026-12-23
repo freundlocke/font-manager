@@ -2,6 +2,7 @@ import AppKit
 import FontActivation
 import FontAnalysis
 import FontBridge
+import FontIntegrations
 import FontLibrary
 import FontManagerCore
 import FontStore
@@ -135,6 +136,11 @@ final class AppModel {
     var busy = false
     var question: Question?
     private var bridge: BridgeServer?
+    /// Fehlende Schriften offener InDesign-Dokumente von selbst aktivieren (F15). Aus, bis du es einschaltest, denn macOS fragt dann nach der Erlaubnis
+    var watchesInDesign = UserDefaults.standard.bool(forKey: "indesign.auto") { didSet { UserDefaults.standard.set(watchesInDesign, forKey: "indesign.auto"); watchInDesign() } }
+    /// Letzte Meldung dazu, für Menüleiste und Einstellungen
+    private(set) var inDesignNote = ""
+    @ObservationIgnored private var documents: DocumentWatcher?
 
     init() {
         // Der Rundgang für Bilder rührt die Schriftverwaltung von macOS nicht an
@@ -155,6 +161,7 @@ final class AppModel {
             if roots.isEmpty { section = .folders; message = "Füge zuerst einen Ordner mit Schriften hinzu." } else { await sync() }
             await manager.startWatching()
             startAssistant(manager)
+            watchInDesign()
             switch ProcessInfo.processInfo.environment["FONTMANAGER_PROBELAUF"] {
             case "ansichten": await walkThrough()
             case "aktivieren": await massActivation()
@@ -164,6 +171,20 @@ final class AppModel {
             default: break
             }
         } catch { message = error.localizedDescription }
+    }
+
+    /// Testläufe fragen InDesign nie
+    private func watchInDesign() {
+        let old = documents
+        documents = nil
+        inDesignNote = ""
+        guard let manager, watchesInDesign, ProcessInfo.processInfo.environment["FONTMANAGER_PROBELAUF"] == nil else { Task { await old?.stop() }; return }
+        let host = InDesignHost()
+        let new = DocumentWatcher(manager: manager, host: host) { [weak self] e in
+            Task { @MainActor in self?.inDesignNote = e.text(host.name); self?.message = e.text(host.name) }
+        }
+        documents = new
+        Task { await old?.stop(); await new.start() }
     }
 
     /// Socket für das Hilfsprogramm `fontmanager-mcp` (F12). Größere Aktivierungen bestätigst du hier in der App.

@@ -22,10 +22,11 @@ let package = Package(
         .target(name: "FontPreview", dependencies: ["FontLibrary"]),
         .target(name: "FontBridge"),
         .target(name: "FontSources"),
-        .target(name: "FontManagerCore", dependencies: ["FontLibrary", "FontAnalysis", "FontStore", "FontActivation", "FontPreview", "FontBridge", "FontSources"]),
+        .target(name: "FontIntegrations"),
+        .target(name: "FontManagerCore", dependencies: ["FontLibrary", "FontAnalysis", "FontStore", "FontActivation", "FontPreview", "FontBridge", "FontSources", "FontIntegrations"]),
         .executableTarget(name: "fontmanager-mcp", dependencies: ["FontBridge", .product(name: "MCP", package: "swift-sdk")]),
         .executableTarget(name: "fontctl", dependencies: ["FontManagerCore"]),
         .executableTarget(name: "FontManagerApp", dependencies: ["FontManagerCore"]),
-        .testTarget(name: "FontManagerTests", dependencies: ["FontManagerCore", "FontAnalysis", "FontBridge", "FontSources", "fontmanager-mcp"]),
+        .testTarget(name: "FontManagerTests", dependencies: ["FontManagerCore", "FontAnalysis", "FontBridge", "FontSources", "FontIntegrations", "fontmanager-mcp"]),
     ]
 )

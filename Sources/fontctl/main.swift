@@ -1,5 +1,6 @@
 import AppKit
 import FontActivation
+import FontIntegrations
 import FontLibrary
 import FontManagerCore
 import FontPreview
@@ -26,6 +27,7 @@ Sets         sets | set-neu <name> [--in nr] [--regel filter] | set-dazu <nr> <f
 Favoriten    favorit <filter> | favorit-weg <filter>
 Ordner       ordnerbaum | schalter | verzeichnis-an <pfad> [--dauerhaft] [--ersetzen|--auslassen] [--ja] | verzeichnis-aus <pfad>
              Ein eingeschalteter Ordner aktiviert auch neue Dateien darin, solange die App läuft.
+InDesign     indesign (zeigt fehlende Schriften offener Dokumente, ändert nichts) | indesign --an (aktiviert sie) | indesign --beobachten
 Duplikate    duplikate | verwandt | entfernen <pfad>… (zeigt nur an) | entfernen <pfad>… --papierkorb
 Vorschau     glyphen <schnitt> [suche] | svg <schnitt> <zeichen|glyphenname> | opentype <schnitt>
              setzen <schnitt> <vorlage> <bild.png> [--groesse n] [--breite n] [--fkt onum=1] [--achse wght=700] [--text …]
@@ -222,6 +224,26 @@ do {
     case "schalter": for (p, s) in try await m.folderSwitches().sorted(by: { $0.key < $1.key }) { print(s.rawValue, p, separator: "\t") }
     case "verzeichnis-an": show(try await m.activateFolder(FolderScanner.canonicalPath(arg(0, "Pfad")) ?? args[0], scope: scope, conflicts: policy, confirmed: yes))
     case "verzeichnis-aus": show(try await m.deactivateFolder(FolderScanner.canonicalPath(arg(0, "Pfad")) ?? args[0]))
+    case "indesign":
+        let host = InDesignHost(), once = andOn
+        guard host.isRunning() else { fail("InDesign läuft nicht") }
+        if flag("--beobachten") || once {
+            // Kein Fokuswechsel: Die Kommandozeile hat kein eigenes Fenster, nach dem Aktivieren selbst kurz wechseln
+            let w = DocumentWatcher(manager: m, host: host, refocuses: false) { print($0.text(host.name)); fflush(stdout) }
+            if once { await w.tick(always: true); break }
+            while true { await w.tick(always: true); try await Task.sleep(for: .seconds(3)) }
+        }
+        let t = ContinuousClock.now
+        do {
+            let docs = try await host.openDocuments()
+            for d in docs {
+                print(d.name, "\(d.missing.count) fehlen", separator: "\t")
+                for f in d.missing { print("  ", f.label, f.postScriptName, await m.match(f).map { "in der Bibliothek: \($0.key)" } ?? "nicht in der Bibliothek", separator: "\t") }
+            }
+            print("\(docs.count) Dokumente, Antwort in \(ContinuousClock.now - t)")
+        } catch HostError.notAllowed { fail(DocumentEvent.notAllowed.text(host.name)) }
+        catch HostError.busy { fail("InDesign antwortet gerade nicht, vermutlich ist ein Dialog offen") }
+        catch HostError.failed(let e) { fail(e) }
     case "duplikate":
         let g = try await m.duplicates()
         for x in g { print(x.family, "\(x.paths.count)×", "\(x.size) Byte"); x.paths.forEach { print("   \($0)") } }
