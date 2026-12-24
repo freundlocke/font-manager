@@ -83,6 +83,7 @@ extension FontManager {
                 try db.execute(sql: "INSERT INTO preferred_file(psName, sha256) VALUES(?,?)", arguments: [f.psName, hash])
             }
         }
+        preferenceChanged()
     }
 
     /// Installierte und Adobe-Schriften der Auswahl. Ein Schnitt, den schon eine Datei der Bibliothek liefert, fehlt hier, sonst wäre er doppelt aktiv.

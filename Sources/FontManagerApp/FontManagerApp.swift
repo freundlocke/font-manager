@@ -85,8 +85,10 @@ struct MenuContent: View {
                                          set: { $0 ? model.activateSet(s.id, .session) : model.deactivateSet(s.id) }))
         }
         Divider()
-        Toggle("Fehlende Schriften in InDesign aktivieren", isOn: Binding(get: { model.watchesInDesign }, set: { model.watchesInDesign = $0 }))
-        if !model.inDesignNote.isEmpty { Text(model.inDesignNote) }
+        SwiftUI.Section("Fehlende Schriften aktivieren in") {
+            ForEach(DesignProgram.allCases) { p in Toggle(p.name, isOn: Binding(get: { model.automatic.contains(p) }, set: { model.setAutomatic(p, $0) })) }
+        }
+        ForEach(DesignProgram.allCases.filter { model.programNotes[$0] != nil }) { Text(model.programNotes[$0] ?? "") }
         Divider()
         Button("Letzte Änderung zurücknehmen") { model.undo() }
         Button("Notausgang …") { openWindow(id: "main"); NSApp.activate(); model.reset() }
@@ -108,11 +110,15 @@ struct SettingsView: View {
                 catch { self.error = error.localizedDescription; atLogin = SMAppService.mainApp.status == .enabled }
             }
             if !error.isEmpty { Text(error).foregroundStyle(.red) }
-            Toggle(isOn: Binding(get: { model.watchesInDesign }, set: { model.watchesInDesign = $0 })) {
-                Text("Fehlende Schriften in InDesign aktivieren")
-                Text("Fragt InDesign alle paar Sekunden, welche Schriften in offenen Dokumenten fehlen, und schaltet sie aus deiner Bibliothek ein. Beim Beenden von InDesign gehen sie wieder aus. Beim ersten Mal bittet macOS um Erlaubnis.")
+            SwiftUI.Section {
+                ForEach(DesignProgram.allCases) { p in
+                    Toggle(isOn: Binding(get: { model.automatic.contains(p) }, set: { model.setAutomatic(p, $0) })) {
+                        Text("Fehlende Schriften in \(p.name) aktivieren")
+                        Text(p.help)
+                        if let n = model.programNotes[p] { Text(n) }
+                    }
+                }
             }
-            if !model.inDesignNote.isEmpty { Text(model.inDesignNote).font(.callout).foregroundStyle(.secondary) }
             Button("Notausgang: alles zurücksetzen …") { model.reset() }
         }.padding().frame(width: 420).onAppear { atLogin = SMAppService.mainApp.status == .enabled }
     }

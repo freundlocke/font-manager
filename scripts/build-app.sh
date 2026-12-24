@@ -30,7 +30,7 @@ cat > "$APP/Contents/Info.plist" <<P
 <key>CFBundleVersion</key><string>$VERSION</string>
 <key>LSMinimumSystemVersion</key><string>26.0</string>
 <key>NSHighResolutionCapable</key><true/>
-<key>NSAppleEventsUsageDescription</key><string>Font-Manager liest, welche Schriften in deinen offenen InDesign-Dokumenten fehlen, und aktiviert sie aus deiner Bibliothek. Dokumente werden nicht verändert.</string>
+<key>NSAppleEventsUsageDescription</key><string>Font-Manager liest, welche Schriften in deinen offenen Dokumenten in InDesign und Illustrator fehlen, und aktiviert sie aus deiner Bibliothek. Dokumente werden nicht verändert.</string>
 </dict></plist>
 P
 codesign --force --sign "${SIGN_IDENTITY:--}" "$APP/Contents/MacOS/fontctl"

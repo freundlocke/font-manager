@@ -16,6 +16,10 @@ public enum DocumentEvent: Sendable, Equatable {
     case otherVersion([VersionConflict])
     /// Programm beendet, so viele Schriften sind wieder aus
     case released(Int)
+    /// Auf eine Systemanfrage hin bereitgestellt, gilt nur in diesem Programm
+    case provided([String])
+    /// Das Programm lief schon vor der App und fragt deshalb nicht an
+    case startedEarlier
     case notAllowed
     case failed(String)
 
@@ -28,6 +32,8 @@ public enum DocumentEvent: Sendable, Equatable {
         case .notInLibrary(let n): "\(app) sucht, nicht in der Bibliothek: \(list(n))"
         case .otherVersion(let c): "Andere Version ist aktiv und bleibt an: \(list(c.map { "\($0.postScriptName) \($0.activeVersion)" }))"
         case .released(let n): "\(app) beendet, \(n) Schriften wieder aus"
+        case .provided(let n): "Für \(app) bereitgestellt: \(list(n))"
+        case .startedEarlier: "\(app) lief schon vor dem Font-Manager. Starte \(app) einmal neu, dann bekommt es fehlende Schriften von selbst."
         case .notAllowed: "\(app) lässt sich nicht abfragen. Erlaube es unter Systemeinstellungen, Datenschutz & Sicherheit, Automation."
         case .failed(let t): "\(app) antwortet nicht wie erwartet: \(t)"
         }
@@ -61,6 +67,20 @@ extension FontManager {
         let r = try reconcile()
         try reloadState()
         return r.deactivated
+    }
+}
+
+extension FontManager {
+    /// Verzeichnis für Schriftanfragen von macOS. Je Name dieselbe Datei, die auch der Schalter in der Liste nähme.
+    public func requestIndex() -> FontRequests.Index {
+        let chosen = Set(choose(from: catalog.faces).map(\.fileId))
+        var files: [String: String] = [:], families: [String: [String]] = [:]
+        for f in catalog.faces where chosen.contains(f.fileId) && f.usable {
+            guard files[f.psName] == nil else { continue }
+            files[f.psName] = f.path
+            if families[f.family]?.contains(f.path) != true { families[f.family, default: []].append(f.path) }
+        }
+        return .init(files: files, families: families)
     }
 }
 
@@ -153,7 +173,7 @@ public actor DocumentWatcher {
         let blocked = Set(s.skippedConflicts.map(\.postScriptName)), active = await manager.catalog.activePaths, catalog = await manager.catalog
         let on = found.filter { x in !blocked.contains(x.key.key) && catalog.faces(for: x.key).contains { active.contains($0.path) } }
         guard !on.isEmpty else { return }
-        for x in on { waiting[x.font] = 0 }
+        if host.confirms { for x in on { waiting[x.font] = 0 } }
         report(.activated(on.map(\.font.label)))
         if refocuses, host.isFrontmost() { await host.refocus() }
     }

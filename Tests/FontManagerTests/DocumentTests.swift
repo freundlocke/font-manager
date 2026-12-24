@@ -1,3 +1,4 @@
+import CoreText
 import FontActivation
 import Foundation
 import JavaScriptCore
@@ -9,6 +10,7 @@ import Testing
 /// Nachbau von InDesign: Dokumente nennen Schriften, die im System fehlen. Neue übernimmt es wie das Original erst nach einem Fokuswechsel.
 final class FakeHost: DocumentHost, @unchecked Sendable {
     let id = "test.host", name = "Testprogramm"
+    var confirms = true
     var running = true, front = true, refocusWorks = true, error: HostError?
     var docs: [(id: String, fonts: [MissingFont])] = []
     /// nil: Das Programm startet noch
@@ -202,13 +204,13 @@ final class Events: Sendable {
         #expect(InDesignHost.parse("").isEmpty)
     }
 
-    @Test("InDesign-Skript liest nur")
-    func readOnly() {
+    @Test("Skripte lesen nur", arguments: [InDesignHost.script, IllustratorHost.script])
+    func readOnly(script: String) {
         for word in ["save", "close", "open(", "remove", "add(", "delete", "updateFonts", "exportFile", "Preferences", "$.", "File("] {
-            #expect(!InDesignHost.script.contains(word), "\(word)")
+            #expect(!script.contains(word), "\(word)")
         }
 // Zuweisungen gibt es nur an eigene Variablen, nie an Eigenschaften von InDesign
-        #expect(InDesignHost.script.range(of: #"\.\w+\s*=[^=]"#, options: .regularExpression) == nil)
+        #expect(script.range(of: #"\.\w+\s*=[^=]"#, options: .regularExpression) == nil)
     }
 
     @Test("osascript: Ergebnis, Fehlernummern und Zeitgrenze")
@@ -219,5 +221,141 @@ final class Events: Sendable {
         #expect(throws: HostError.busy) { try OSAScript.run("delay 20", [], timeout: 0.5) }
         // Ein Programm, das nicht läuft, wird nicht gestartet
         #expect(InDesignHost.appleScript(app: "/A \"B\".app", seconds: 5).contains(#"if application "/A \"B\".app" is not running then return """#))
+    }
+
+    // MARK: Illustrator
+
+    @Test("Bestätigt ein Programm nichts, meldet die App nur das Aktivieren und behauptet nichts weiter")
+    func unconfirmed() async throws {
+        let (s, sys, _, h, e, w) = try await setup()
+        h.confirms = false
+        h.docs = [("1", [alpha])]
+        for _ in 0..<4 { await w.tick() }
+        #expect(sys.registered.count == 1 && h.refocused == 1)
+        #expect(e.take() == [.activated(["ZZ Alpha Regular"])])
+        withExtendedLifetime(s) {}
+    }
+
+    @Test("Illustrator-Skript: Name und Pfad, auch mit Sonderzeichen und ohne Datei")
+    func illustratorScript() throws {
+        let js = try #require(JSContext())
+        js.evaluateScript("""
+        var fresh = { name: "Ohne Titel-1" };
+        Object.defineProperty(fresh, "fullName", { get: function () { throw new Error("nie gespeichert"); } });
+        var app = { documents: [{ name: "Größe\tA.ai", fullName: { fsName: "/Pfad mit Leerzeichen/Größe\tA.ai" } }, fresh] };
+        """)
+        let text = try #require(js.evaluateScript(IllustratorHost.script)?.toString())
+        #expect(js.exception == nil)
+        let d = IllustratorHost.parse(text)
+        #expect(d.map(\.name) == ["Größe\tA.ai", "Ohne Titel-1"] && d.map(\.path) == ["/Pfad mit Leerzeichen/Größe\tA.ai", ""])
+        #expect(IllustratorHost.appleScript(app: "/A.app", seconds: 5).contains(#"tell application "/A.app" to return (do javascript (item 1 of argv))"#))
+    }
+
+    /// PDF mit eingebetteter Testschrift, auf Wunsch mit Metadaten wie von Illustrator
+    private func document(_ url: URL, fonts: [String], xmp: String? = nil) throws {
+        var box = CGRect(x: 0, y: 0, width: 200, height: 200)
+        let c = try #require(CGContext(url as CFURL, mediaBox: &box, nil))
+        if let xmp { c.addDocumentMetadata(Data(xmp.utf8) as CFData) }
+        c.beginPDFPage(nil)
+        for f in fonts {
+            let d = try #require((CTFontManagerCreateFontDescriptorsFromURL(fixtures.appending(path: f) as CFURL) as? [CTFontDescriptor])?.first)
+            let text = NSAttributedString(string: "A", attributes: [NSAttributedString.Key(kCTFontAttributeName as String): CTFontCreateWithFontDescriptor(d, 20, nil)])
+            c.textPosition = CGPoint(x: 20, y: 100)
+            CTLineDraw(CTLineCreateWithAttributedString(text), c)
+        }
+        c.endPDFPage(); c.closePDF()
+    }
+
+    private func xmp(_ items: String) -> String {
+        """
+        <?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+        <rdf:Description rdf:about="" xmlns:xmpTPg="http://ns.adobe.com/xap/1.0/t/pg/" xmlns:stFnt="http://ns.adobe.com/xap/1.0/sType/Font#">
+        <xmpTPg:Fonts><rdf:Bag>\(items)</rdf:Bag></xmpTPg:Fonts></rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end="w"?>
+        """
+    }
+
+    @Test("Schriften einer Illustrator-Datei: erst Metadaten, sonst PDF-Teil")
+    func illustratorFile() throws {
+        let s = try Sandbox(copy: nil), a = s.dir.appending(path: "a.ai"), b = s.dir.appending(path: "b.ai")
+        try document(a, fonts: ["lib/ZZ Alpha/ZZAlpha-Regular.ttf"], xmp: xmp("""
+        <rdf:li rdf:parseType="Resource"><stFnt:fontName>ZZBeta-Regular</stFnt:fontName><stFnt:fontFamily>ZZ Beta</stFnt:fontFamily><stFnt:fontFace>Regular</stFnt:fontFace><stFnt:composite>False</stFnt:composite></rdf:li>
+        <rdf:li stFnt:fontName="ZZAlpha-Bold" stFnt:fontFamily="ZZ Alpha" stFnt:fontFace="Bold"/>
+        <rdf:li rdf:parseType="Resource"><stFnt:fontName>Mischung</stFnt:fontName><stFnt:composite>True</stFnt:composite></rdf:li>
+        """))
+        #expect(IllustratorFile.fonts(a.path) == [beta, MissingFont(postScriptName: "ZZAlpha-Bold", family: "ZZ Alpha", style: "Bold")])
+        try document(b, fonts: ["lib/ZZ Alpha/ZZAlpha-Regular.ttf"])
+        #expect(IllustratorFile.fonts(b.path)?.map(\.postScriptName) == ["ZZAlpha-Regular"])
+        try Data("kein PDF".utf8).write(to: a)
+        #expect(IllustratorFile.fonts(a.path) == nil)
+        #expect(IllustratorFile.plain("ABCDEF+Name-Bold") == "Name-Bold" && IllustratorFile.plain("Abc+Name") == "Abc+Name")
+    }
+
+    @Test("Illustrator: Fehlend ist, was weder macOS noch Illustrator selbst hat; nach dem Speichern wird neu gelesen")
+    func illustratorMissing() throws {
+        let s = try Sandbox(copy: nil), a = s.dir.appending(path: "a.ai")
+        let active = Mutex<Set<String>>([]), h = IllustratorHost { n in active.withLock { $0.contains(n) } }
+        func item(_ n: String) -> String { "<rdf:li rdf:parseType=\"Resource\"><stFnt:fontName>\(n)</stFnt:fontName></rdf:li>" }
+        try document(a, fonts: [], xmp: xmp(item("X-Regular") + item("Eigene-Regular") + item("Y-Regular")))
+        let list = [(name: "a.ai", path: a.path), (name: "Neu", path: "")]
+        func missing() -> [[String]] { h.documents(list, bundled: ["Eigene-Regular"]).map { $0.missing.map(\.postScriptName) } }
+        #expect(missing() == [["X-Regular", "Y-Regular"], []])
+        active.withLock { _ = $0.insert("X-Regular") }
+        #expect(missing() == [["Y-Regular"], []])
+        try document(a, fonts: [], xmp: xmp(item("Z-Regular")))
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: 60)], ofItemAtPath: a.path)
+        #expect(missing() == [["Z-Regular"], []])
+    }
+
+    // MARK: Photoshop
+
+    @Test("Schriftanfragen: Name oder Familie, nur für das erlaubte Programm, nie Webschriften, je Datei eine Meldung")
+    func requests() async throws {
+        let s = try Sandbox(), m = try await s.manager(), told = Mutex<[[String]]>([])
+        let r = FontRequests(serves: { $0 == 7 }) { p in told.withLock { $0.append(p) } }
+        let name = ["NSFontNameAttribute": "ZZAlpha-Regular"], file = await m.path("ZZAlpha-Regular")
+        r.update(await m.requestIndex())
+        #expect(r.answer(name, 7).isEmpty, "ausgeschaltet")
+        r.setOn(true)
+        #expect(r.answer(name, 8).isEmpty, "fremdes Programm")
+        #expect(r.answer(name, 7) == [file] && r.answer(name, 7) == [file])
+        #expect(told.withLock { $0 } == [[file]])
+        #expect(r.answer(["NSFontFamilyAttribute": "ZZ Alpha"], 7).contains(file))
+        #expect(r.answer(["NSFontNameAttribute": "ZZNirgends-Regular"], 7).isEmpty && r.answer([:], 7).isEmpty)
+        let web = await Set(m.catalog.faces.filter { $0.format.isWebFont }.map(\.path)), families = await Set(m.catalog.faces.map(\.family))
+        #expect(!web.isEmpty && families.allSatisfy { web.isDisjoint(with: r.answer(["NSFontFamilyAttribute": $0], 7)) })
+        // Bei mehreren Versionen dieselbe Datei wie der Schalter in der Liste
+        let gamma = try await m.chooseFiles([.face("ZZGamma-Regular")]).map(\.path)
+        #expect(r.answer(["NSFontNameAttribute": "ZZGamma-Regular"], 7) == gamma)
+        r.setOn(false)
+        #expect(r.answer(name, 7).isEmpty)
+    }
+
+    /// Echte Anfrage über macOS aus einem zweiten Programm. Zeigt auch nach einem Update, ob Apple die Schnittstelle noch bedient.
+    @Test("15.5 Ein fremdes Programm bekommt die Schrift über macOS, die Antwort ist schnell da")
+    func systemRequest() async throws {
+        // Diese Schrift meldet kein anderer Test wirklich an, die Tests laufen gleichzeitig
+        let index = FontRequests.Index(files: ["ZZMore050-Regular": fixtures.appending(path: "many51/ZZMore050-Regular.ttf").path])
+        let r = FontRequests(serves: { proc_name($0) == "osascript" }) { _ in }
+        let ask = "ObjC.import('AppKit'); const t = Date.now(); const f = $.NSFont.fontWithNameSize('ZZMore050-Regular', 12); (f.isNil() ? 'fehlt' : f.fontName.js) + ' ' + (Date.now() - t)"
+        func run() throws -> [Substring] {
+            let p = Process(), out = Pipe()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript"); p.arguments = ["-l", "JavaScript", "-e", ask]; p.standardOutput = out
+            try p.run()
+            return String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).split(whereSeparator: \.isWhitespace)
+        }
+        #expect(try run().first == "fehlt")
+        r.update(index); r.setOn(true)
+        try await Task.sleep(for: .milliseconds(500))
+        let answer = try run()
+        #expect(answer.first == "ZZMore050-Regular")
+        #expect(answer.last.flatMap { Int($0) } ?? 9999 < 1000)
+        r.setOn(false)
+        #expect(try run().first == "fehlt")
+    }
+
+    private func proc_name(_ pid: pid_t) -> String {
+        var b = [CChar](repeating: 0, count: 256)
+        _ = Darwin.proc_name(pid, &b, 256)
+        return String(decoding: b.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self)
     }
 }

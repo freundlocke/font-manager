@@ -145,11 +145,14 @@ final class AppModel {
     var busy = false
     var question: Question?
     private var bridge: BridgeServer?
-    /// Fehlende Schriften offener InDesign-Dokumente von selbst aktivieren (F15). Von Anfang an ein; macOS fragt beim ersten Mal nach der Erlaubnis
-    var watchesInDesign = UserDefaults.standard.object(forKey: "indesign.auto") as? Bool ?? true { didSet { UserDefaults.standard.set(watchesInDesign, forKey: "indesign.auto"); watchInDesign() } }
-    /// Letzte Meldung dazu, für Menüleiste und Einstellungen
-    private(set) var inDesignNote = ""
-    @ObservationIgnored private var documents: DocumentWatcher?
+    /// Programme, für die fehlende Schriften von selbst angehen (F15). Von Anfang an alle; macOS fragt bei InDesign und Illustrator einmal nach der Erlaubnis
+    private(set) var automatic = Set(DesignProgram.allCases.filter { UserDefaults.standard.object(forKey: $0.key) as? Bool ?? true })
+    /// Letzte Meldung je Programm, für Menüleiste und Einstellungen
+    private(set) var programNotes: [DesignProgram: String] = [:]
+    @ObservationIgnored private var watchers: [DesignProgram: DocumentWatcher] = [:]
+    @ObservationIgnored private var requests: FontRequests?
+    @ObservationIgnored private var indexing: Task<Void, Never>?
+    @ObservationIgnored private var indexed = -1
 
     init() {
         // Der Rundgang für Bilder rührt die Schriftverwaltung von macOS nicht an
@@ -162,7 +165,7 @@ final class AppModel {
 
     private func launch() async {
         guard let manager else { return }
-        await manager.setChangeHandler { [weak self] in Task { @MainActor in await self?.refresh() } }
+        await manager.setChangeHandler { [weak self] in Task { @MainActor in self?.updateRequests(); await self?.refresh() } }
         do {
             try await manager.start()
             try await manager.backupIfNeeded()
@@ -170,7 +173,7 @@ final class AppModel {
             if roots.isEmpty { section = .folders; message = "Füge zuerst einen Ordner mit Schriften hinzu." } else { await sync() }
             await manager.startWatching()
             startAssistant(manager)
-            watchInDesign()
+            DesignProgram.allCases.forEach(watch)
             switch ProcessInfo.processInfo.environment["FONTMANAGER_PROBELAUF"] {
             case "ansichten": await walkThrough()
             case "aktivieren": await massActivation()
@@ -193,20 +196,56 @@ final class AppModel {
         NSApp.terminate(nil)
     }
 
-    /// Testläufe fragen InDesign nie
-    private func watchInDesign() {
-        let old = documents
-        documents = nil
-        inDesignNote = ""
-        guard let manager, watchesInDesign, ProcessInfo.processInfo.environment["FONTMANAGER_PROBELAUF"] == nil else { Task { await old?.stop() }; return }
-        let host = InDesignHost()
-        let new = DocumentWatcher(manager: manager, host: host) { [weak self] e in
-            Task { @MainActor in self?.inDesignNote = e.text(host.name); self?.message = e.text(host.name) }
+    func setAutomatic(_ p: DesignProgram, _ on: Bool) {
+        if on { automatic.insert(p) } else { automatic.remove(p) }
+        UserDefaults.standard.set(on, forKey: p.key)
+        watch(p)
+    }
+
+    private func note(_ p: DesignProgram, _ e: DocumentEvent) { programNotes[p] = e.text(p.name); message = e.text(p.name) }
+
+    /// Testläufe sprechen kein Programm an
+    private func watch(_ p: DesignProgram) {
+        programNotes[p] = nil
+        guard let manager, ProcessInfo.processInfo.environment["FONTMANAGER_PROBELAUF"] == nil else { return }
+        let on = automatic.contains(p), host: any DocumentHost
+        switch p {
+        case .indesign: host = InDesignHost()
+        case .illustrator: let s = manager.system; host = IllustratorHost { s.activePath(for: $0) != nil }
+        case .photoshop: answerRequests(on); return
         }
-        documents = new
-        Task {
-            await old?.stop()
-            await new.start()
+        let old = watchers[p], new = on ? DocumentWatcher(manager: manager, host: host) { [weak self] e in Task { @MainActor in self?.note(p, e) } } : nil
+        watchers[p] = new
+        Task { await old?.stop(); await new?.start() }
+    }
+
+    /// Photoshop fragt macOS nach fehlenden Schriften, die App antwortet. Dafür muss sie vor Photoshop laufen.
+    private func answerRequests(_ on: Bool) {
+        let id = DesignProgram.photoshop.bundleID
+        if on, requests == nil {
+            requests = FontRequests(serves: { FontRequests.bundleID($0) == id }) { [weak self] paths in
+                Task { @MainActor in
+                    guard let self else { return }
+                    let names = self.catalog.faces.filter { paths.contains($0.path) }.map { "\($0.family) \($0.style)" }
+                    self.note(.photoshop, .provided(names))
+                }
+            }
+            if !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty { note(.photoshop, .startedEarlier) }
+        }
+        requests?.setOn(on)
+        updateRequests()
+    }
+
+    /// Nur, wenn sich die Bibliothek selbst ändert, nicht bei jedem Schalten: Das Verzeichnis kostet rund 0,2 s im Hintergrund
+    private func updateRequests() {
+        guard let manager, let requests, automatic.contains(.photoshop) else { return }
+        indexing?.cancel()
+        indexing = Task {
+            try? await Task.sleep(for: .milliseconds(300))
+            let version = await manager.libraryVersion
+            guard !Task.isCancelled, version != indexed else { return }
+            indexed = version
+            requests.update(await manager.requestIndex())
         }
     }
 

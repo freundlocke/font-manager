@@ -34,7 +34,7 @@ Nur Command Line Tools, kein Xcode. Probeläufe der App (`klicks`, `fenster`, `a
 | 0 Risikotests | Fertig bis auf Abmelde-Test, Neustart der Creative Cloud, Affinity |
 | 1 Kern (F1 bis F8) | Gebaut und getestet. Offen: kurze Prüfungen durch Felix, Umstieg von FontBase |
 | 2 Quellen, Suche, KI (F10 bis F14, F18) | Adobe, Google, MCP-Server und Formmerkmale gebaut. Dazu Stil-Klassen (F14). Offen: 14.1 durch Felix, F18, echter Google-Download |
-| 3 Integrationen (F15 bis F17) | InDesign gebaut (F15 Weg 2) und mit Testdokument geprüft. Rest nicht begonnen |
+| 3 Integrationen (F15 bis F17) | F15 für InDesign, Illustrator und Photoshop gebaut. InDesign mit echtem Dokument geprüft, die beiden anderen nur mit Nachbauten. Rest nicht begonnen |
 | 4 Oberfläche (F9) | Auf Felix' Wunsch weitgehend vorgezogen, vierte Fassung |
 
 | Anforderung | Stand |
@@ -49,7 +49,7 @@ Nur Command Line Tools, kein Xcode. Probeläufe der App (`klicks`, `fenster`, `a
 | F11 Adobe, F12 MCP | Gebaut, je ein echter Durchlauf offen |
 | F13 Formmerkmale | Stichprobe von 50 Schriften durch Felix offen |
 | F14 Stil | Gebaut. 14.2 und 14.3 automatisch geprüft, 14.1 braucht Felix' Blick auf 100 Familien |
-| F15 Auto-Aktivierung | InDesign: Testschrift 4,8 s nach dem Öffnen aktiv, Dokument unverändert. Ungeprüft: mehrere fehlende Schriften, offener Dialog „Fehlende Schriften“, 15.4 |
+| F15 Auto-Aktivierung | InDesign: Testschrift 4,8 s nach dem Öffnen aktiv, Dokument unverändert, von Felix am 24.12. bestätigt. 15.5: echte Schriftanfrage aus einem zweiten Programm kommt an. Ungeprüft: Illustrator und Photoshop am echten Programm, mehrere fehlende Schriften, offener Dialog „Fehlende Schriften“, 15.4 |
 | F16 Version, F17 Anwenden | Offen |
 | F18 Klartextsuche | Ruht, bis Felix Merkmale und Modell (E12) festlegt |
 
@@ -79,11 +79,8 @@ Nur Command Line Tools, kein Xcode. Probeläufe der App (`klicks`, `fenster`, `a
 
 ## Nächste Aufgabe: Auto-Aktivierung (F15, Phase 3)
 
-1. `ANFORDERUNGEN.md` (F15, 15.1 bis 15.8), in `PHASENPLAN.md` Phase 3 und P0-3 bis P0-5, dazu `MACHBARKEIT.md` lesen.
-2. Reihenfolge: 3.1 Dokument über den Manager öffnen (15.7), dann 3.2 Systemanfragen, dann 3.3 InDesign und Illustrator.
-3. Vor 3.2 erneut prüfen, ob Pages unter macOS 27 noch Schriftanfragen sendet. Typeface bestreitet das, unser Test zeigte es in drei von vier Läufen.
-4. Den Grund `document` gibt es in `Reason` schon. Antworten auf Schriftanfragen müssen Datei-Adressen sein, sonst stürzt der Empfänger ab.
-5. Phase 3 braucht Felix' Freigabe: erst einen kurzen Plan vorlegen, dann bauen.
+1. Illustrator und Photoshop am echten Programm prüfen, mit Kopien von `font-manager-proben/testdokumente`. Dafür braucht es Felix' Freigabe (E11 gilt bisher nur für InDesign).
+2. Danach 3.1 Dokument über den Manager öffnen (15.7) und Schriftanfragen für Pages. Pages: In drei von vier Läufen kam die Anfrage an.
 
 ## Startprompt für Antigravity
 

@@ -24,6 +24,8 @@ public actor FontManager {
     /// Ordner neben der Datenbank: Google-Bestand und -Downloads, Katalog, Socket
     public nonisolated let dataFolder: String
     public private(set) var catalog = Catalog()
+    /// Steigt, wenn sich Dateien der Bibliothek oder die bevorzugte Datei ändern, nicht beim Schalten
+    public internal(set) var libraryVersion = 0
     private var watcher: FolderWatcher?
     private var syncing = false
     private var syncAgain = false
@@ -51,8 +53,11 @@ public actor FontManager {
         var c = try store.catalog()
         c.activePaths = system.activePaths()
         catalog = c
+        libraryVersion += 1
         onChange?()
     }
+
+    func preferenceChanged() { libraryVersion += 1; onChange?() }
 
     /// Nur Tags, Sets und Aktiv-Zustand, wenn sich an den Dateien nichts geändert hat.
     func reloadState() throws {

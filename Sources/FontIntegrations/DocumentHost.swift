@@ -29,6 +29,8 @@ public protocol DocumentHost: Sendable {
     /// Kennung, steht als Grund der Aktivierung in der Datenbank
     var id: String { get }
     var name: String { get }
+    /// Nennt eine Schrift nicht mehr als fehlend, sobald das Programm sie wirklich benutzt. Sonst weiß die App nur, dass sie aktiv ist.
+    var confirms: Bool { get }
     func isRunning() -> Bool
     func isFrontmost() -> Bool
     /// Fragt nach der Erlaubnis zum Abfragen und wartet auf die Antwort.
@@ -39,3 +41,5 @@ public protocol DocumentHost: Sendable {
     /// Nimmt dem Programm kurz den Fokus und gibt ihn zurück, damit es neue Schriften übernimmt
     func refocus() async
 }
+
+extension DocumentHost { public var confirms: Bool { true } }

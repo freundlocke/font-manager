@@ -44,7 +44,7 @@ Abhängigkeiten laufen nur nach unten. App, `fontctl` und später der MCP-Server
 - `FontActivation`: Protokoll `FontSystem` und `CoreTextFontSystem`. Nur hier wird die macOS-Schriftverwaltung verändert.
 - `FontAnalysis`: misst Umrisse (Serifen, Kontrast, Breite, x-Höhe) und ordnet Schnitte ein (`Classify`). Ändert sich das Verfahren, `Classify.version` erhöhen, dann misst die App neu. Lieber „Nicht eingeordnet“ als geraten.
 - Stil-Klassen (F14) stehen in `Style.swift`: erst eindeutige Zeichen, dann Messwerte gegen die Tabelle `Typical`, dann Hinweise aus Name und Datei. Unter 60 % gilt „Unsicher“. Eigene Festlegungen liegen in der Tabelle `style_choice` und bleiben bei neuer Messung stehen.
-- `FontIntegrations`: InDesign über Apple Events, nur lesend. Fehlende Schriften aktiviert die App mit dem Grund `document`. Angesprochen wird die laufende Instanz per Prozessnummer.
+- `FontIntegrations`: Auto-Aktivierung, nur lesend, je Programm ein Schalter (`DesignProgram`). InDesign und Illustrator über Apple Events (`ScriptedHost`), Fehlendes geht mit dem Grund `document` an. Illustrator nennt Fehlendes nicht, deshalb liest `IllustratorFile` die Schriften aus der gespeicherten Datei. Photoshop fragt macOS, `FontRequests` antwortet mit Datei-Adressen: Das gilt nur für Photoshop, nur solange die App läuft, und nur, wenn sie vor Photoshop gestartet ist. Andere Programme bekommen keine Antwort.
 - `FontSources`: Google Fonts. Der Schlüssel steht nur im Schlüsselbund und kommt nie in Meldungen.
 - `FontPreview`: Glyphen, SVG, OpenType, Achsen, Mengentext.
 - `FontLibrary`: Dateien lesen und Ordner beobachten.
