@@ -232,7 +232,7 @@ final class Events: Sendable {
         h.docs = [("1", [alpha])]
         for _ in 0..<4 { await w.tick() }
         #expect(sys.registered.count == 1 && h.refocused == 1)
-        #expect(e.take() == [.activated(["ZZ Alpha Regular"])])
+        #expect(e.take() == [.activatedUnseen(["ZZ Alpha Regular"])])
         withExtendedLifetime(s) {}
     }
 
@@ -248,7 +248,7 @@ final class Events: Sendable {
         #expect(js.exception == nil)
         let d = IllustratorHost.parse(text)
         #expect(d.map(\.name) == ["Größe\tA.ai", "Ohne Titel-1"] && d.map(\.path) == ["/Pfad mit Leerzeichen/Größe\tA.ai", ""])
-        #expect(IllustratorHost.appleScript(app: "/A.app", seconds: 5).contains(#"tell application "/A.app" to return (do javascript (item 1 of argv))"#))
+        #expect(IllustratorHost.appleScript(app: "/A.app", seconds: 5).contains(#"tell application "/A.app" to return (do javascript js)"#))
     }
 
     /// PDF mit eingebetteter Testschrift, auf Wunsch mit Metadaten wie von Illustrator

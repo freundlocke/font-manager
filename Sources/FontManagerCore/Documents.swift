@@ -7,6 +7,8 @@ import Foundation
 public enum DocumentEvent: Sendable, Equatable {
     /// Aktiviert, das Programm hat sie aber noch nicht übernommen
     case activated([String])
+    /// Aktiviert. Ob das Programm sie übernommen hat, sagt es nicht, und solange sein Fenster für fehlende Schriften offen ist, tut es das nicht.
+    case activatedUnseen([String])
     /// Das Programm benutzt die Schriften jetzt
     case ready([String])
     /// Aktiviert, aber das Programm zeigt sie noch nicht: ein Fensterwechsel ist nötig
@@ -27,11 +29,12 @@ public enum DocumentEvent: Sendable, Equatable {
         func list(_ n: [String]) -> String { n.prefix(4).joined(separator: ", ") + (n.count > 4 ? " und \(n.count - 4) weitere" : "") }
         return switch self {
         case .activated(let n): "Für \(app) aktiviert: \(list(n))"
+        case .activatedUnseen(let n): "Für \(app) aktiviert: \(list(n)). Schließe dort das Fenster für fehlende Schriften, nach einigen Sekunden sind sie da."
         case .ready(let n): "\(app) benutzt jetzt: \(list(n))"
         case .needsSwitch(let n): "Aktiviert: \(list(n)). Wechsle kurz in ein anderes Programm und zurück, dann zeigt \(app) sie an."
         case .notInLibrary(let n): "\(app) sucht, nicht in der Bibliothek: \(list(n))"
         case .otherVersion(let c): "Andere Version ist aktiv und bleibt an: \(list(c.map { "\($0.postScriptName) \($0.activeVersion)" }))"
-        case .released(let n): "\(app) beendet, \(n) Schriften wieder aus"
+        case .released(let n): "\(app) beendet, \(n == 1 ? "1 Schrift" : "\(n) Schriften") wieder aus"
         case .provided(let n): "Für \(app) bereitgestellt: \(list(n))"
         case .startedEarlier: "\(app) lief schon vor dem Font-Manager. Starte \(app) einmal neu, dann bekommt es fehlende Schriften von selbst."
         case .notAllowed: "\(app) lässt sich nicht abfragen. Erlaube es unter Systemeinstellungen, Datenschutz & Sicherheit, Automation."
@@ -174,7 +177,7 @@ public actor DocumentWatcher {
         let on = found.filter { x in !blocked.contains(x.key.key) && catalog.faces(for: x.key).contains { active.contains($0.path) } }
         guard !on.isEmpty else { return }
         if host.confirms { for x in on { waiting[x.font] = 0 } }
-        report(.activated(on.map(\.font.label)))
+        report(host.confirms ? .activated(on.map(\.font.label)) : .activatedUnseen(on.map(\.font.label)))
         if refocuses, host.isFrontmost() { await host.refocus() }
     }
 

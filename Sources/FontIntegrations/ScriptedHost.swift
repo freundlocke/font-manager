@@ -5,7 +5,7 @@ import Foundation
 ///
 /// `osascript` läuft als eigener Prozess: `NSAppleScript` gehört laut Apple auf den Hauptthread und würde dort die Oberfläche anhalten.
 public protocol ScriptedHost: DocumentHost {
-    /// Befehl aus dem Skript-Wörterbuch des Programms, der das JavaScript aus `argv` ausführt
+    /// Befehl aus dem Skript-Wörterbuch des Programms, der das JavaScript in der Variable `js` ausführt
     static var command: String { get }
 }
 
@@ -20,11 +20,13 @@ extension ScriptedHost {
     var bundlePath: String? { running?.bundleURL?.path }
 
     /// Ansprache über den Pfad, weil mehrere Jahrgänge dieselbe Kennung haben, etwa Illustrator 2026 und 2027. `is running` startet das Programm nicht.
+    /// Der Text wird vorher aus `argv` geholt: Als Verweis übergeben, lehnt Illustrator ihn mit „File/Folder expected“ ab [getestet, 31.0.1].
     static func appleScript(app path: String, seconds: Int) -> String {
         let p = path.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
         return """
         on run argv
         if application "\(p)" is not running then return ""
+        set js to (item 1 of argv) as text
         with timeout of \(seconds) seconds
         tell application "\(p)" to return (\(command))
         end timeout

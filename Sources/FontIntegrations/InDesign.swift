@@ -3,7 +3,7 @@ import Foundation
 /// Fragt InDesign per Apple Event nach fehlenden Schriften (F15, Weg 2). In InDesign wird nichts installiert, das Skript liest nur.
 public struct InDesignHost: ScriptedHost {
     public let id = "com.adobe.InDesign", name = "InDesign"
-    public static let command = "do script (item 1 of argv) language javascript"
+    public static let command = "do script js language javascript"
     public init() {}
 
     /// ExtendScript kennt kein JSON. Deshalb je Zeile ein Eintrag, Felder durch Tabulator getrennt und einzeln kodiert.

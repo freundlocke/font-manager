@@ -34,7 +34,7 @@ Nur Command Line Tools, kein Xcode. Probeläufe der App (`klicks`, `fenster`, `a
 | 0 Risikotests | Fertig bis auf Abmelde-Test, Neustart der Creative Cloud, Affinity |
 | 1 Kern (F1 bis F8) | Gebaut und getestet. Offen: kurze Prüfungen durch Felix, Umstieg von FontBase |
 | 2 Quellen, Suche, KI (F10 bis F14, F18) | Adobe, Google, MCP-Server und Formmerkmale gebaut. Dazu Stil-Klassen (F14). Offen: 14.1 durch Felix, F18, echter Google-Download |
-| 3 Integrationen (F15 bis F17) | F15 für InDesign, Illustrator und Photoshop gebaut. InDesign mit echtem Dokument geprüft, die beiden anderen nur mit Nachbauten. Rest nicht begonnen |
+| 3 Integrationen (F15 bis F17) | F15 für InDesign, Illustrator und Photoshop gebaut. Alle drei am echten Programm geprüft. Rest nicht begonnen |
 | 4 Oberfläche (F9) | Auf Felix' Wunsch weitgehend vorgezogen, vierte Fassung |
 
 | Anforderung | Stand |
@@ -49,7 +49,7 @@ Nur Command Line Tools, kein Xcode. Probeläufe der App (`klicks`, `fenster`, `a
 | F11 Adobe, F12 MCP | Gebaut, je ein echter Durchlauf offen |
 | F13 Formmerkmale | Stichprobe von 50 Schriften durch Felix offen |
 | F14 Stil | Gebaut. 14.2 und 14.3 automatisch geprüft, 14.1 braucht Felix' Blick auf 100 Familien |
-| F15 Auto-Aktivierung | InDesign: Testschrift 4,8 s nach dem Öffnen aktiv, Dokument unverändert, von Felix am 24.12. bestätigt. 15.5: echte Schriftanfrage aus einem zweiten Programm kommt an. Ungeprüft: Illustrator und Photoshop am echten Programm, mehrere fehlende Schriften, offener Dialog „Fehlende Schriften“, 15.4 |
+| F15 Auto-Aktivierung | InDesign: Testschrift 4,8 s nach dem Öffnen aktiv, Dokument unverändert, von Felix am 24.12. bestätigt. 15.5: echte Schriftanfrage aus einem zweiten Programm kommt an. Illustrator 31.0.1 und Photoshop 28.1.0 am 24.12. mit Testdokumenten geprüft, 15.4 in Illustrator bestanden. Ungeprüft: mehrere fehlende Schriften, Illustrator 2026, 15.4 in InDesign, offener Dialog in InDesign |
 | F16 Version, F17 Anwenden | Offen |
 | F18 Klartextsuche | Ruht, bis Felix Merkmale und Modell (E12) festlegt |
 
@@ -79,8 +79,7 @@ Nur Command Line Tools, kein Xcode. Probeläufe der App (`klicks`, `fenster`, `a
 
 ## Nächste Aufgabe: Auto-Aktivierung (F15, Phase 3)
 
-1. Illustrator und Photoshop am echten Programm prüfen, mit Kopien von `font-manager-proben/testdokumente`. Dafür braucht es Felix' Freigabe (E11 gilt bisher nur für InDesign).
-2. Danach 3.1 Dokument über den Manager öffnen (15.7) und Schriftanfragen für Pages. Pages: In drei von vier Läufen kam die Anfrage an.
+1. 3.1 Dokument über den Manager öffnen (15.7) und Schriftanfragen für Pages. Pages: In drei von vier Läufen kam die Anfrage an.
 
 ## Startprompt für Antigravity
 

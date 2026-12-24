@@ -8,7 +8,7 @@ public struct IllustratorHost: ScriptedHost {
     public let id = "com.adobe.illustrator", name = "Illustrator"
     /// Ob Illustrator die Schrift übernommen hat, lässt sich nicht abfragen
     public let confirms = false
-    public static let command = "do javascript (item 1 of argv)"
+    public static let command = "do javascript js"
     private let isActive: @Sendable (String) -> Bool
     private let cache = Cache()
 
@@ -26,6 +26,10 @@ public struct IllustratorHost: ScriptedHost {
       return out.join("\\n");
     }())
     """
+
+    /// Illustrator übernimmt neue Schriften von selbst, sobald sein Fenster „Missing Fonts“ zu ist [getestet, 31.0.1].
+    /// Ein Fokuswechsel ändert daran nichts und würde nur beim Arbeiten stören.
+    public func refocus() async {}
 
     static func parse(_ text: String) -> [(name: String, path: String)] {
         text.split(whereSeparator: \.isNewline).compactMap {
