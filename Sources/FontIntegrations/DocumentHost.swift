@@ -31,6 +31,9 @@ public protocol DocumentHost: Sendable {
     var name: String { get }
     func isRunning() -> Bool
     func isFrontmost() -> Bool
+    /// Fragt nach der Erlaubnis zum Abfragen und wartet auf die Antwort.
+    /// - Returns: nil, wenn das Programm nicht läuft oder noch startet
+    func requestPermission() async -> Bool?
     /// Nur lesend
     func openDocuments() async throws -> [OpenDocument]
     /// Nimmt dem Programm kurz den Fokus und gibt ihn zurück, damit es neue Schriften übernimmt

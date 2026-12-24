@@ -85,7 +85,9 @@ struct MenuContent: View {
                                          set: { $0 ? model.activateSet(s.id, .session) : model.deactivateSet(s.id) }))
         }
         Divider()
-        if !model.inDesignNote.isEmpty { Text(model.inDesignNote); Divider() }
+        Toggle("Fehlende Schriften in InDesign aktivieren", isOn: Binding(get: { model.watchesInDesign }, set: { model.watchesInDesign = $0 }))
+        if !model.inDesignNote.isEmpty { Text(model.inDesignNote) }
+        Divider()
         Button("Letzte Änderung zurücknehmen") { model.undo() }
         Button("Notausgang …") { openWindow(id: "main"); NSApp.activate(); model.reset() }
         Divider()

@@ -145,8 +145,8 @@ final class AppModel {
     var busy = false
     var question: Question?
     private var bridge: BridgeServer?
-    /// Fehlende Schriften offener InDesign-Dokumente von selbst aktivieren (F15). Aus, bis du es einschaltest, denn macOS fragt dann nach der Erlaubnis
-    var watchesInDesign = UserDefaults.standard.bool(forKey: "indesign.auto") { didSet { UserDefaults.standard.set(watchesInDesign, forKey: "indesign.auto"); watchInDesign() } }
+    /// Fehlende Schriften offener InDesign-Dokumente von selbst aktivieren (F15). Von Anfang an ein; macOS fragt beim ersten Mal nach der Erlaubnis
+    var watchesInDesign = UserDefaults.standard.object(forKey: "indesign.auto") as? Bool ?? true { didSet { UserDefaults.standard.set(watchesInDesign, forKey: "indesign.auto"); watchInDesign() } }
     /// Letzte Meldung dazu, für Menüleiste und Einstellungen
     private(set) var inDesignNote = ""
     @ObservationIgnored private var documents: DocumentWatcher?
@@ -206,7 +206,6 @@ final class AppModel {
         documents = new
         Task {
             await old?.stop()
-            if await host.requestPermission() == false { inDesignNote = DocumentEvent.notAllowed.text(host.name) }
             await new.start()
         }
     }

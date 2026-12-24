@@ -11,12 +11,15 @@ final class FakeHost: DocumentHost, @unchecked Sendable {
     let id = "test.host", name = "Testprogramm"
     var running = true, front = true, refocusWorks = true, error: HostError?
     var docs: [(id: String, fonts: [MissingFont])] = []
-    private(set) var queries = 0, refocused = 0
+    /// nil: Das Programm startet noch
+    var allowed: Bool? = true
+    private(set) var queries = 0, refocused = 0, asked = 0
     private var known: Set<String> = []
     let system: FakeFontSystem
     init(_ s: FakeFontSystem) { system = s }
     func isRunning() -> Bool { running }
     func isFrontmost() -> Bool { front }
+    func requestPermission() async -> Bool? { asked += 1; return allowed }
     func openDocuments() async throws -> [OpenDocument] {
         queries += 1
         if let error { throw error }
@@ -136,6 +139,29 @@ final class Events: Sendable {
         h.error = .busy; await w.tick()
         h.error = nil; h.docs = [("1", [alpha])]; await w.tick()
         #expect(e.take() == [.activated(["ZZ Alpha Regular"])])
+        withExtendedLifetime(s) {}
+    }
+
+    @Test("Nach der Erlaubnis wird je Programmstart einmal gefragt, auch wenn das Programm erst später startet")
+    func permission() async throws {
+        let (s, _, _, h, e, w) = try await setup()
+        h.docs = [("1", [alpha])]
+        h.running = false; await w.tick()
+        #expect(h.asked == 0)
+        // Startet noch: weder abfragen noch einen Fehler melden, beim nächsten Mal wieder versuchen
+        h.running = true; h.allowed = nil; await w.tick()
+        #expect(h.asked == 1 && h.queries == 0 && e.take().isEmpty)
+        h.allowed = true; await w.tick(); await w.tick()
+        #expect(h.asked == 2 && h.queries == 2)
+        _ = e.take()
+        h.running = false; await w.tick()
+        _ = e.take()
+        // Abgelehnt: einmal melden, das Programm vorher nicht ansprechen
+        h.running = true; h.allowed = false; await w.tick()
+        #expect(h.asked == 3 && h.queries == 2 && e.take() == [.notAllowed])
+        // Später in den Systemeinstellungen erlaubt
+        await w.tick()
+        #expect(h.asked == 3 && h.queries == 3)
         withExtendedLifetime(s) {}
     }
 

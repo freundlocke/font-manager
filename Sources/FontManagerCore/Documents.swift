@@ -75,6 +75,8 @@ public actor DocumentWatcher {
     private var reported: Set<MissingFont> = []
     private var lastError: HostError?
     private var released = false
+    /// Je Programmstart einmal nach der Erlaubnis gefragt
+    private var asked = false
     private var loop: Task<Void, Never>?
 
     public init(manager: FontManager, host: any DocumentHost, refocuses: Bool = true, report: @escaping @Sendable (DocumentEvent) -> Void) {
@@ -98,12 +100,18 @@ public actor DocumentWatcher {
     /// Eine Abfrage. `always` fragt auch, wenn das Programm im Hintergrund ist.
     public func tick(always: Bool = false) async {
         guard host.isRunning() else {
-            tried = [:]; waiting = [:]; reported = []; lastError = nil
+            tried = [:]; waiting = [:]; reported = []; lastError = nil; asked = false
             guard !released else { return }
             do { if let n = try await manager.release(host: host) { report(.released(n)) }; released = true } catch { fail(.failed(error.localizedDescription)) }
             return
         }
         released = false
+        // Vor der ersten Abfrage: Sonst löst erst `osascript` die Frage von macOS aus, und dessen Zeitgrenze läuft ab, bevor jemand geantwortet hat
+        if !asked {
+            guard let ok = await host.requestPermission() else { return }
+            asked = true
+            guard ok else { fail(.notAllowed); return }
+        }
         guard always || host.isFrontmost() || !waiting.isEmpty else { return }
         do {
             let docs = try await host.openDocuments()

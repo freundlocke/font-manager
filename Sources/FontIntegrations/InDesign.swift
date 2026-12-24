@@ -63,14 +63,15 @@ public struct InDesignHost: DocumentHost {
     }
 
     /// Lässt macOS nach der Erlaubnis fragen und wartet auf die Antwort. Schickt InDesign selbst nichts. Verfahren aus P0-6.
-    /// - Returns: nil, wenn InDesign nicht läuft, denn dann kann macOS nicht fragen
+    /// - Returns: nil, wenn InDesign nicht läuft oder noch startet, denn dann kann macOS nicht fragen
     public func requestPermission() async -> Bool? {
         guard let pid = running?.processIdentifier else { return nil }
         return await Task.detached {
             // Über die Prozessnummer, nicht über die Kennung: Die kann noch zu einem längst beendeten älteren Jahrgang führen, dann hängt die Abfrage ohne Fenster [getestet]
             let address = NSAppleEventDescriptor(processIdentifier: pid)
             guard var target = address.aeDesc?.pointee else { return false }
-            return AEDeterminePermissionToAutomateTarget(&target, typeWildCard, typeWildCard, true) == noErr
+            let status = AEDeterminePermissionToAutomateTarget(&target, typeWildCard, typeWildCard, true)
+            return status == OSStatus(procNotFound) ? nil : status == noErr
         }.value
     }
 
