@@ -1,11 +1,11 @@
 # Übergabe
 
-Stand: 24.12.2026, 112 automatische Tests, Klickprobe und Zeigerprobe bestanden. Diese Datei ist der Einstieg für jede neue Sitzung, egal mit welchem Programm.
+Stand: 25.12.2026, Fassung 0.2.0, 119 automatische Tests bestanden. Klickprobe und Zeigerprobe zuletzt am 24.12. bestanden. Diese Datei ist der Einstieg für jede neue Sitzung, egal mit welchem Programm.
 
 ## Wo was liegt
 
-- Code: dieser Ordner, Branch `indesign-auto`. Nur lokal, kein Remote.
-- Planungsordner: Der Pfad steht in `CLAUDE.local.md` (bewusst nicht in Git, weil das Repository öffentlich werden soll). Öffne die Dateien dort bei Bedarf:
+- Code: dieser Ordner, Branch `indesign-auto`, gleicher Stand wie `main`. Öffentlich unter https://github.com/freundlocke/font-manager.
+- Planungsordner: Der Pfad steht in `CLAUDE.local.md` (bewusst nicht in Git, weil das Repository öffentlich ist). Öffne die Dateien dort bei Bedarf:
   - `PHASENPLAN.md`: Stand, Nachweise, Checklisten, offene Entscheidungen. Bitte aktuell halten.
   - `STAND-UND-VERGLEICH.md`: jede Anforderung mit Status, dazu der Vergleich mit anderen Fontmanagern.
   - `ANFORDERUNGEN.md`: F1 bis F18 mit Abnahmekriterien. `ARCHITEKTUR.md`, `MACHBARKEIT.md`: Aufbau und was belegt ist.
@@ -14,7 +14,7 @@ Stand: 24.12.2026, 112 automatische Tests, Klickprobe und Zeigerprobe bestanden.
 
 ## Git
 
-- `main`: Phase 1. `phase-2`, darauf `indesign-auto`: alles Weitere, committet, nichts hochgeladen.
+- `main` ist der veröffentlichte Stand, Releases tragen die Marken `v0.1.0` und `v0.2.0`. Gearbeitet wird auf `indesign-auto`. Hochladen nur nach ausdrücklichem Ja.
 
 ## Befehle
 
@@ -70,12 +70,11 @@ Nur Command Line Tools, kein Xcode. Probeläufe der App (`klicks`, `fenster`, `a
 
 ## Offen bei Felix
 
-- [ ] Änderungen committen? Farbsystem auswählen.
+- [ ] Farbsystem auswählen.
 - [ ] Google-API-Schlüssel selbst in der App unter „Google-Katalog“ eintragen.
 - [ ] Abmelde-Test: ab- und wieder anmelden, nicht neu starten, danach auswerten (Ablauf in der `UEBERGABE.md` im Planungsordner). **Bis dahin die Testschriften `ZZProbe…` nicht aufräumen.** Eine Adobe-Schrift ist dafür absichtlich ausgeschaltet.
 - [ ] InDesign: offen lassen, im Font-Manager eine Schrift einschalten, zurückwechseln. Ist sie ohne Neustart da?
 - [ ] Stilerkennung: 50 Schriften stichprobenartig prüfen (13.2). Bekannt falsch: Aachen gilt als Sans.
-- [ ] GitHub-Repository: noch nicht angelegt, nur nach ausdrücklichem Ja.
 
 ## Nächste Aufgabe: Auto-Aktivierung (F15, Phase 3)
 

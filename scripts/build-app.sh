@@ -2,7 +2,7 @@
 # Baut dist/Font-Manager.app. Signatur: SIGN_IDENTITY, sonst nur lokal gültig ("ad hoc").
 set -euo pipefail
 cd "${0:A:h}/.."
-VERSION="${VERSION:-0.1.0}"
+VERSION="${VERSION:-0.2.0}"
 swift build -c release --product FontManagerApp
 swift build -c release --product fontctl
 swift build -c release --product fontmanager-mcp

@@ -97,5 +97,5 @@ Wichtig beim Ändern:
 
 ## Öffentliches Repository
 
-Das Repository soll öffentlich werden. Keine Schriften, Dokumente, Schlüssel oder persönlichen Pfade, auch nicht in dieser Datei. Der Hook prüft das, nie umgehen.
+Das Repository ist öffentlich. Keine Schriften, Dokumente, Schlüssel oder persönlichen Pfade, auch nicht in dieser Datei. Der Hook prüft das, nie umgehen.
 Anlegen, Hochladen und Veröffentlichen nur nach ausdrücklichem Ja des Nutzers.
